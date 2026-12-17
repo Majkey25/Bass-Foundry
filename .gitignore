@@ -1,0 +1,22 @@
+# Allow only source, documentation and the supplied factory expansion.
+# This directory is also a local audio workspace.
+/*
+!/.gitignore
+!/.gitattributes
+!/LICENSE
+!/README.md
+!/CMakeLists.txt
+!/Source/
+/Source/*
+!/Source/*.h
+!/Source/*.cpp
+!/Presets/
+/Presets/*
+!/Presets/Clean/
+!/Presets/Dirty/
+/Presets/*/*
+!/Presets/*/*.bfpatch
+!/docs/
+/docs/*
+!/docs/clean.png
+!/docs/dirty.png
