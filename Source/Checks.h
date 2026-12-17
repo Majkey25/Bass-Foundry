@@ -11,6 +11,10 @@ inline void checkResponse() {
             test[Input] = test[Output] = test[Compress] = test[Blend] = 0;
             test[Gate] = -90;
             test[Air] = side ? 22.f : 0.f;
+            if (side) {
+                test[BodyQ] = 3.2f;
+                test[BiteQ] = .45f;
+            }
             const ToneResponse response(test, rate);
             auto flat = test;
             flat[Bass] = flat[High] = flat[Body] = flat[Bite] = 0;
@@ -38,6 +42,52 @@ inline void checkResponse() {
     std::cout << "EQ and cabinet response passed at 42 test points." << std::endl;
 }
 
+inline void checkVoices() {
+    using namespace bf;
+    constexpr int sr = 48000;
+    auto defaults = bank(0)[0].values;
+    defaults[Filter] = 45;
+    defaults[Phaser] = 42;
+    defaults[Tremolo] = 25;
+    defaults[Echo] = 60;
+    defaults[RoomMix] = 55;
+    for (int k = legacyCount; k < Count; ++k) {
+        Engine a, b;
+        a.init(sr);
+        b.init(sr);
+        auto v = defaults;
+        v[k] = spec[k].hi;
+        double energy = 0;
+        for (int n = 0; n < sr; ++n) {
+            const float x = n < sr / 3 ? .13f * std::sin(n * .012f) + .04f * std::sin(n * .143f) : 0;
+            const float delta = a.run(x, defaults).first - b.run(x, v).first;
+            energy += delta * delta;
+        }
+        if (!std::isfinite(energy) || energy < .001)
+            throw std::runtime_error(std::string("inactive control: ") + spec[k].id);
+    }
+    // Measure the divider in isolation against a known 110 Hz input.
+    auto sub = bank(0)[1].values;
+    sub[Sub] = 100;
+    sub[Low] = 0;
+    sub[Blend] = 0;
+    sub[Split] = 480;
+    Engine engine;
+    engine.init(sr);
+    std::complex<double> fundamental{}, down{};
+    for (int n = 0; n < sr * 2; ++n) {
+        const double phase = n * 2.0 * pi * 55 / sr;
+        const double y = engine.run(float(.18 * std::sin(2 * phase)), sub).first;
+        if (n >= sr) {
+            down += y * std::polar(1.0, phase);
+            fundamental += y * std::polar(1.0, 2 * phase);
+        }
+    }
+    if (!(std::abs(down) > 100 && std::abs(down) > std::abs(fundamental) * 4))
+        throw std::runtime_error("sub octave tracking");
+    std::cout << "All twelve voicing and motion controls changed the signal. Octave divider passed.\n";
+}
+
 inline void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::File out) {
     using namespace juce;
     using namespace bf;
@@ -46,6 +96,7 @@ inline void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::Fi
             throw std::runtime_error(why);
     };
     checkResponse();
+    checkVoices();
     Foundry p;
     p.prepareToPlay(sr, 128);
     MidiBuffer m;
@@ -112,19 +163,46 @@ inline void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::Fi
     Foundry legacy, migrated;
     for (int s : {0, 1}) {
         const auto &list = bank(s);
-        legacy.apply(s, list.back().name, list[1].values);
+        const int factory = s ? 14 : 10;
+        legacy.apply(s, list[size_t(factory)].name, list[1].values);
         require(legacy.factoryIndex(s) < 0 && !legacy.isModified(s), "same-name user preset");
-        legacy.state.state.removeProperty(s ? "dirtyUser" : "cleanUser", nullptr);
-        legacy.getStateInformation(state);
+        auto old = legacy.state.copyState().createCopy();
+        old.removeProperty(s ? "dirtyUser" : "cleanUser", nullptr);
+        const Identifier base(s ? "dirtyBase" : "cleanBase");
+        auto text = old.getProperty(base).toString();
+        int end = 0;
+        for (int i = 0; i < legacyCount; ++i)
+            end = text.indexOfChar(end, ',') + 1;
+        old.setProperty(base, text.substring(0, end), nullptr);
+        for (int i = legacyCount; i < Count; ++i) {
+            const auto key = String(s ? "d_" : "c_") + spec[i].id;
+            old.removeChild(old.getChildWithProperty("id", key), nullptr);
+            Foundry::set(*migrated.slot[s].params[i], spec[i].hi);
+        }
+        AudioProcessor::copyXmlToBinary(*old.createXml(), state);
         migrated.setStateInformation(state.getData(), int(state.getSize()));
         require(migrated.factoryIndex(s) < 0 && !migrated.isModified(s), "1.1 user preset migration");
-        migrated.factory(s, int(list.size()) - 1);
+        for (int i = legacyCount; i < Count; ++i)
+            require(std::abs(migrated.slot[s].values()[i] - spec[i].normal) < .001f, "stale parameter");
+        migrated.factory(s, factory);
         migrated.getStateInformation(state);
         legacy.setStateInformation(state.getData(), int(state.getSize()));
-        require(legacy.factoryIndex(s) == int(list.size()) - 1 && !legacy.isModified(s),
+        require(legacy.factoryIndex(s) == factory && !legacy.isModified(s),
                 "same-name factory preset");
     }
     auto bad = out.getChildFile("bad.bfpatch");
+    XmlElement patch("BASS_FOUNDRY");
+    patch.setAttribute("version", 1);
+    const auto legacyValues = bank(0)[0].values;
+    for (int i = 0; i < legacyCount; ++i)
+        patch.setAttribute(spec[i].id, double(legacyValues[i]));
+    migrated.factory(0, int(bank(0).size()) - 1);
+    require(patch.writeTo(bad) && migrated.recall(0, bad).wasOk() && !migrated.isModified(0),
+            "legacy patch");
+    for (int i = 0; i < Count; ++i)
+        require(std::abs(migrated.slot[0].values()[i] - legacyValues[i]) < .001f, "legacy defaults");
+    patch.setAttribute("version", 2);
+    require(patch.writeTo(bad) && migrated.recall(0, bad).failed(), "accepted incomplete v2 patch");
     bad.replaceWithText("<BASS_FOUNDRY version=\"1\"/>");
     require(q.recall(1, bad).failed() && p.slot[1].values() == q.slot[1].values(), "bad preset");
     bad.deleteFile();

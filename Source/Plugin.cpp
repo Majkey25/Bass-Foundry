@@ -18,8 +18,9 @@ Foundry::Tree::ParameterLayout Foundry::layout() {
     choices("channel", "Channel", {"Clean", "Dirty"}, 0);
     choices("source", "Source", {"Left", "Right", "Sum"}, 0);
     result.add(std::make_unique<AudioParameterBool>(ParameterID{"dry", 1}, "Dry monitor", false));
-    for (int s = 0; s < 2; s++) {
-        for (int i = 0; i < Count; i++) {
+    // Keep the original host indices as well as the stable parameter IDs.
+    auto addRange = [&](int s, int start, int end) {
+        for (int i = start; i < end; i++) {
             const auto &d = spec[i];
             String title = String(s ? "Dirty " : "Clean ") + d.name;
             const float v = bank(s)[0].values[i];
@@ -27,14 +28,19 @@ Foundry::Tree::ParameterLayout Foundry::layout() {
                 choices(key(s, i), title, StringArray(circuits, 6), int(v));
             else {
                 NormalisableRange<float> range(d.lo, d.hi, d.step);
-                if (i == BodyHz || i == BiteHz || i == Cab || i == Attack || i == Release || i == Speed)
+                if (i == BodyHz || i == BiteHz || i == Cab || i == Attack || i == Release || i == Speed ||
+                    i == MotionRate || i == Decay || i == BodyQ || i == BiteQ || i == WahQ)
                     range.setSkewForCentre(d.normal);
                 result.add(
                     std::make_unique<AudioParameterFloat>(ParameterID{key(s, i), 1}, title, range, v,
                                                           AudioParameterFloatAttributes{}.withLabel(d.unit)));
             }
         }
-    }
+    };
+    for (int s : {0, 1})
+        addRange(s, 0, legacyCount);
+    for (int s : {0, 1})
+        addRange(s, legacyCount, Count);
     return result;
 }
 Foundry::Foundry()
@@ -72,9 +78,9 @@ static Identifier snapshotKey(int side) {
 static Identifier userKey(int side) {
     return side ? "dirtyUser" : "cleanUser";
 }
-static String positions(const Values &v) {
+static String positions(const Values &v, int first = 0) {
     String values;
-    for (int i = 0; i < Count; ++i)
+    for (int i = first; i < Count; ++i)
         values << roundToInt((v[i] - spec[i].lo) / spec[i].step) << ',';
     return values;
 }
@@ -136,7 +142,7 @@ Result Foundry::store(int s, const String &title) {
     if (file.exists())
         return Result::fail("Name already used. Pick a new name.");
     XmlElement doc("BASS_FOUNDRY");
-    doc.setAttribute("version", 1);
+    doc.setAttribute("version", 2);
     auto v = slot[s].values();
     for (int i = 0; i < Count; ++i)
         doc.setAttribute(spec[i].id, double(v[i]));
@@ -149,10 +155,12 @@ Result Foundry::store(int s, const String &title) {
 }
 Result Foundry::recall(int s, const File &file) {
     auto node = file.getSize() < 64000 ? parseXML(file) : nullptr;
-    if (!node || !node->hasTagName("BASS_FOUNDRY") || node->getIntAttribute("version") != 1)
+    if (!node || !node->hasTagName("BASS_FOUNDRY") ||
+        !(node->compareAttribute("version", "1") || node->compareAttribute("version", "2")))
         return Result::fail("Unrecognized preset.");
-    Values v{};
-    for (int i = 0; i < Count; ++i) {
+    Values v = bank(s)[0].values;
+    const int fields = node->compareAttribute("version", "1") ? legacyCount : Count;
+    for (int i = 0; i < fields; ++i) {
         const auto &d = spec[i];
         auto text = node->getStringAttribute(d.id);
         if (text.isEmpty() || !text.containsOnly("0123456789.-+Ee") || !text.containsAnyOf("0123456789"))
@@ -228,12 +236,32 @@ void Foundry::setStateInformation(const void *ptr, int bytes) {
     if (auto x = getXmlFromBinary(ptr, bytes); x && x->hasTagName("FOUNDRY")) {
         auto data = ValueTree::fromXml(*x);
         if (data.isValid()) {
-            // Version 1.1 saved a baseline but no origin. A saved patch with
-            // either newly introduced factory name could only be a user patch.
-            for (int s : {0, 1})
-                if (!data.hasProperty(userKey(s)) && data.hasProperty(snapshotKey(s)) &&
-                    data.getProperty(tag(s)).toString() == (s ? "Gritty Bass" : "Universal Bass"))
-                    data.setProperty(userKey(s), true, nullptr);
+            // Version 1.1 saved a baseline but no origin. Factory presets
+            // beyond the original 10 clean and 14 dirty entries came later.
+            for (int s : {0, 1}) {
+                if (data.hasProperty(userKey(s)) || !data.hasProperty(snapshotKey(s)))
+                    continue;
+                const auto name = data.getProperty(tag(s)).toString();
+                for (size_t i = s ? 14 : 10; i < bank(s).size(); ++i)
+                    if (name == bank(s)[i].name)
+                        data.setProperty(userKey(s), true, nullptr);
+            }
+            // A legacy session can be opened in an already running instance.
+            // Explicitly reset missing controls and extend saved edit markers.
+            for (int s : {0, 1}) {
+                const auto &defaults = bank(s)[0].values;
+                for (int i = legacyCount; i < Count; ++i) {
+                    if (data.getChildWithProperty("id", key(s, i)).isValid())
+                        continue;
+                    ValueTree param("PARAM");
+                    param.setProperty("id", key(s, i), nullptr);
+                    param.setProperty("value", defaults[i], nullptr);
+                    data.appendChild(param, nullptr);
+                }
+                const auto base = data.getProperty(snapshotKey(s)).toString();
+                if (base.retainCharacters(",").length() == legacyCount)
+                    data.setProperty(snapshotKey(s), base + positions(defaults, legacyCount), nullptr);
+            }
             state.replaceState(data);
         }
     }

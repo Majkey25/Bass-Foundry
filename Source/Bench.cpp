@@ -238,7 +238,7 @@ int main(int argc, char **argv) {
             snapshot("-large", 1548);
             auto *console = native->getChildComponent(0);
             check(console != nullptr, "no control panel");
-            for (const auto &tab : {"Effects", "Advanced", "Dynamics"}) {
+            for (const auto &tab : {"Effects", "Advanced", "Voicing", "Motion", "Dynamics"}) {
                 TextButton *option = nullptr;
                 for (auto *child : console->getChildren())
                     if (auto *button = dynamic_cast<TextButton *>(child);
@@ -246,13 +246,26 @@ int main(int argc, char **argv) {
                         option = button;
                 check(option != nullptr, "missing tab");
                 option->onClick();
-                int visible = 0;
+                int visible = 0, tested = 0;
+                const bool newPage = String(tab) == "Voicing" || String(tab) == "Motion";
                 for (auto *child : console->getChildren())
                     if (auto *knob = dynamic_cast<Slider *>(child); knob && knob->isVisible()) {
                         ++visible;
                         check(console->getLocalBounds().contains(knob->getBounds()), "knob offscreen");
+                        if (knob->getY() == 548 && newPage) {
+                            ++tested;
+                            const int key = (String(tab) == "Voicing" ? bf::LowDrive : bf::Phaser)
+                                            + (knob->getX() - 27) / 138;
+                            const auto &d = bf::spec[key];
+                            const auto other = original.slot[1 - s].values();
+                            check(knob->getName() == d.name, "wrong control");
+                            knob->setValue(d.hi, sendNotificationSync);
+                            check(std::abs(original.slot[s].values()[key] - d.hi) < .001f &&
+                                  original.slot[1 - s].values() == other, "knob binding");
+                            knob->setValue(d.normal, sendNotificationSync);
+                        }
                     }
-                check(option->getToggleState() && visible == 18, "control page");
+                check(option->getToggleState() && visible == 18 && (!newPage || tested == 6), "control page");
                 snapshot("-" + String(tab), 1032);
             }
 
@@ -285,6 +298,9 @@ int main(int argc, char **argv) {
         }
         // Change global settings and both slots through the actual VST3 wrapper.
         for (auto pair : {std::pair{"Clean Drive", .22f},
+                          {"Clean Sub octave", .47f},
+                          {"Dirty Decay", 1.f},
+                          {"Dirty Echo time", .5f},
                           {"Dirty Drive", .81f},
                           {"Channel", 1.f},
                           {"Source", .5f},
@@ -294,15 +310,22 @@ int main(int argc, char **argv) {
         flush.clear();
         MidiBuffer midi;
         instance->processBlock(flush, midi);
+        // A host can also send continuous automation between integer ms values.
+        // 0.38 maps to 309.8 ms. Both the audible value and recall round to 310.
+        auto *time = lookup("Dirty Echo time");
+        time->setValueNotifyingHost(.38f);
+        instance->processBlock(flush, midi);
         MemoryBlock saved;
         instance->getStateInformation(saved);
         auto restored = load();
         restored->setStateInformation(saved.getData(), int(saved.getSize()));
         const auto &loaded = restored->getParameters();
         check(loaded.size() == params.size(), "parameter count changed");
-        for (int i = 0; i < params.size(); ++i)
-            check(std::abs(params[i]->getValue() - loaded[i]->getValue()) < .0001f,
+        for (int i = 0; i < params.size(); ++i) {
+            const auto expected = params[i] == time ? (310.f - 40.f) / 710.f : params[i]->getValue();
+            check(std::abs(expected - loaded[i]->getValue()) < .0001f,
                   "VST3 recall: " + params[i]->getName(80));
+        }
         std::cout << "All VST3 parameters restored." << std::endl;
         restored->releaseResources();
         instance->releaseResources();

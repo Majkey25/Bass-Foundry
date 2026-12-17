@@ -36,8 +36,8 @@ struct Svf {
 struct Line {
     std::vector<float> data;
     int pos = 0;
-    void init(float rate) {
-        data.assign(size_t(rate * .36f) + 8, 0);
+    void init(float rate, float seconds = .36f) {
+        data.assign(size_t(rate * seconds) + 8, 0);
         pos = 0;
     }
     float read(float offset) const noexcept {
@@ -58,6 +58,63 @@ struct Line {
             pos = 0;
     }
 };
+// Crossfade two stationary taps. A moving read head can pitch-bend the repeats
+// or stop on one sample during automation.
+struct EchoTap {
+    float current = 0, target = 0, mix = 1;
+    float read(const Line &line, float offset, float step) noexcept {
+        if (current == 0)
+            current = offset;
+        if (mix >= 1 && current != offset) {
+            target = offset;
+            mix = 0;
+        }
+        const float a = line.read(current);
+        if (mix >= 1)
+            return a;
+        mix = std::min(1.f, mix + step);
+        if (mix == 1)
+            current = target;
+        return std::lerp(a, line.read(target), mix);
+    }
+};
+
+// Four damped, orthogonally mixed delay lines. The side signal has no
+// direct feed, so summing the room to mono keeps the initial attack.
+struct Room {
+    struct Path {
+        Line delay;
+        float samples = 0, damping = 0, feedback = 0;
+    };
+    std::array<Path, 4> paths;
+    float pole = 0, rate = 0, lastDecay = 0;
+    void init(float sr) {
+        rate = sr;
+        pole = 1 - std::exp(-2 * pi * 4600 / sr);
+        constexpr float times[]{.0297f, .0371f, .0411f, .0533f};
+        for (size_t i = 0; i < paths.size(); ++i) {
+            paths[i].delay.init(sr, times[i]);
+            paths[i].samples = std::round(sr * times[i]);
+        }
+    }
+    void setDecay(float seconds) noexcept {
+        if (rate == 0 || std::abs(seconds - lastDecay) < .001f)
+            return;
+        lastDecay = seconds;
+        for (auto &p : paths)
+            p.feedback = gain(-60 * p.samples / (rate * seconds));
+    }
+    std::pair<float, float> run(float x) noexcept {
+        float sum = 0;
+        for (auto &p : paths) {
+            p.damping += pole * (p.delay.read(p.samples) - p.damping);
+            sum += p.damping;
+        }
+        for (auto &p : paths)
+            p.delay.push(.5f * x + p.feedback * (p.damping - .5f * sum));
+        return {.5f * sum, paths[0].damping + paths[2].damping - .5f * sum};
+    }
+};
 struct Engine {
     float rate = 48000, gateLevel = 0, open = 1, detector = 0, reduction = 0, ampEnv = 0, prev = 0, phase = 0;
     float atk = 0, rel = 0, inGain = 1, outGain = 1, pressure = 0, drive = 1, norm = 1, blend = 0;
@@ -70,11 +127,22 @@ struct Engine {
     Svf rumble, split, low2, high2, tight, bassEq, bodyEq, biteEq, airEq, cab, autoWah, upper, aa1, aa2, dc,
         regen, octIn;
     Line space, echo;
+    EchoTap echoTap;
+    Room room;
+    Svf subIn, subTone, phaseIn;
+    std::array<float, 4> allpass{};
+    float slowEnv = 0, divisor = 1, lfoPhase = 0, lfo = 0, sweep = 0, lowGain = 1, echoOffset = 0;
+    float lfoStep = 0;
+    bool armed = false;
     void init(float sr) {
         *this = Engine{};
         rate = sr;
         space.init(sr);
-        echo.init(sr);
+        echo.init(sr, .76f);
+        room.init(sr);
+        subIn.set(200, sr);
+        subTone.set(110, sr);
+        phaseIn.set(190, sr);
         dc.set(16, sr);
         aa1.set(0.39f * sr, sr * 4, 1.84776f);
         aa2.set(.39f * sr, sr * 4, .76537f);
@@ -106,8 +174,12 @@ struct Engine {
         low2.set(p[Split], rate);
         high2.set(p[Split], rate);
         tight.set(p[Split] * 2.3f, rate);
-        bodyEq.set(p[BodyHz], rate, 1.2f);
-        biteEq.set(p[BiteHz], rate, 1.25f);
+        // Retain the exact 1.2 coefficients at the original settings.
+        const auto damping = [&](Key k, float original) {
+            return std::abs(p[k] - spec[k].normal) < .0001f ? original : 1.f / p[k];
+        };
+        bodyEq.set(p[BodyHz], rate, damping(BodyQ, 1.2f));
+        biteEq.set(p[BiteHz], rate, damping(BiteQ, 1.25f));
         cab.set(p[Cab], rate);
         // Use the band-pass term to keep each shelf monotonic through its corner.
         bassEq.set(95 / gain(.25f * p[Bass]), rate, 2);
@@ -118,7 +190,16 @@ struct Engine {
         body = gain(p[Body]) - 1;
         bite = gain(p[Bite]) - 1;
         treble = gain(p[High]) - 1;
-        autoWah.set(220 + 2950 * std::min(1.f, ampEnv * 9.f), rate, .56f);
+        autoWah.set(220 + 2950 * std::min(1.f, ampEnv * 9.f), rate, damping(WahQ, .56f));
+        lowGain = gain(p[LowDrive] * .26f);
+        lfoStep = (std::sin(2 * pi * lfoPhase) - lfo) / 16;
+        lfoPhase += 16 * p[MotionRate] / rate;
+        if (lfoPhase >= 1)
+            lfoPhase -= 1;
+        const float g = std::tan(pi * std::min(.43f, 740.f * std::exp2(1.75f * lfo) / rate));
+        sweep = (1 - g) / (1 + g);
+        room.setDecay(p[Decay]);
+        echoOffset = rate * (v[EchoTime] == 320.f ? .320f : v[EchoTime] / 1000.f);
     }
     float distort(float x) const noexcept {
         const float d = drive * x, b = p[Bias] * .004f;
@@ -155,8 +236,24 @@ struct Engine {
         reduction += (target - reduction) * (target > reduction ? atk : rel);
         x *= open * gain(-reduction);
         ampEnv += (std::abs(x) - ampEnv) * (std::abs(x) > ampEnv ? fast : slow);
+        slowEnv += slow * (std::abs(x) - slowEnv);
+        const float attack = std::clamp((ampEnv - slowEnv) / (.003f + ampEnv), 0.f, 1.f);
+        x *= 1 + .009f * p[Punch] * attack;
+        // A Schmitt trigger toggles once per positive cycle. Filter both
+        // the detector and the divided square wave for single-note bass.
+        const float fundamental = subIn.run(x);
+        const float threshold = .0001f + .18f * ampEnv;
+        if (fundamental < -threshold)
+            armed = true;
+        if (armed && fundamental > threshold) {
+            divisor = -divisor;
+            armed = false;
+        }
+        const float sub = subTone.run(divisor * ampEnv);
         // Phase-aligned fourth-order Linkwitz-Riley bands preserve the fundamental.
-        const float low = low2.run(split.run(x));
+        float low = low2.run(split.run(x));
+        if (p[LowDrive] > .0001f)
+            low += p[LowDrive] * .01f * (.38f * std::tanh(lowGain * low) - low);
         high2.run(split.high);
         const float hi = high2.high;
         const float feed = hi - .008f * p[Tight] * tight.run(hi);
@@ -170,6 +267,7 @@ struct Engine {
         const float synth = std::tanh(4 * octaveInput / (.004f + ampEnv)) * ampEnv;
         float y = low * (.01f * p[Low]) + hi * (1 - blend) + sat * blend +
                   (rect - octaveDC) * p[Octave] * .015f + synth * p[Synth] * .012f;
+        y += sub * p[Sub] * .012f;
         dc.run(y);
         y = dc.high;
         const float wah = autoWah.run(y);
@@ -185,7 +283,17 @@ struct Engine {
         const float voiced = cab.run(y);
         y = voiced + (y - voiced) * p[Air] * .01f;
         // Echo feedback is confined to its own line. Width is side-only above 430 Hz.
-        float tap = echo.read(rate * .320f);
+        phaseIn.run(y);
+        float shifted = phaseIn.high;
+        for (auto &z : allpass) {
+            const float output = z - sweep * shifted;
+            z = shifted + sweep * output;
+            shifted = output;
+        }
+        y += p[Phaser] * .005f * (shifted - phaseIn.high);
+        lfo += lfoStep;
+        y *= 1 - p[Tremolo] * .005f * (1 - lfo);
+        const float tap = echoTap.read(echo, echoOffset, 1.f / (.025f * rate));
         echo.push(regen.run(y + tap * p[Feedback] * .01f));
         y += tap * p[Echo] * .006f;
         phase += p[Speed] / rate;
@@ -196,6 +304,9 @@ struct Engine {
         float side = (space.read(rate * .0083f) - space.read(rate * .0157f)) * .005f * p[Width];
         space.push(upper.high);
         y += delayed * p[Chorus] * .0055f;
+        const auto [reflections, spread] = room.run(upper.high);
+        y += reflections * p[RoomMix] * .0035f;
+        side += spread * p[RoomMix] * .0025f;
         return {(y + side) * outGain, (y - side) * outGain};
     }
 };

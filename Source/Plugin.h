@@ -48,7 +48,7 @@ class Foundry final : public juce::AudioProcessor {
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout &) const override;
     void processBlock(juce::AudioBuffer<float> &, juce::MidiBuffer &) override;
-    double getTailLengthSeconds() const override { return 10; }
+    double getTailLengthSeconds() const override { return 30; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     juce::AudioProcessorEditor *createEditor() override;

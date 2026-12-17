@@ -32,9 +32,11 @@ struct Console final : Component, Timer {
     TextButton analyse{"Output spectrum"};
     TextButton clean{"Clean"}, dirty{"Dirty"}, prev{"<"}, next{">"}, save{"Save as"}, monitor{"Dry"}, src;
     PatchButton preset;
-    TextButton circuit[6], tabs[3];
-    Slider knobs[30];
-    std::unique_ptr<Foundry::Tree::SliderAttachment> links[30];
+    static constexpr int knobCount = Count - 1;
+    static constexpr int knobKey(int index) { return index < Model ? index : index + 1; }
+    TextButton circuit[6], tabs[5];
+    Slider knobs[knobCount];
+    std::unique_ptr<Foundry::Tree::SliderAttachment> links[knobCount];
     TextEditor title;
     TooltipWindow tips{this, 650};
     String message, alternate;
@@ -96,10 +98,10 @@ struct Console final : Component, Timer {
                 sync();
             });
         }
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < int(std::size(tabs)); i++) {
             tabs[i].setComponentID("tab");
-            tabs[i].setButtonText(StringArray{"Dynamics", "Effects", "Advanced"}[i]);
-            button(tabs[i], 22 + 118 * i, 487, 116, 37, [this, i] { show(i); });
+            tabs[i].setButtonText(StringArray{"Dynamics", "Effects", "Advanced", "Voicing", "Motion"}[i]);
+            button(tabs[i], 22 + 121 * i, 487, 119, 37, [this, i] { show(i); });
         }
         analyse.setComponentID("spectrum");
         analyse.setTooltip("Show the mono output behind the EQ curve, from -72 to 0 dBFS.");
@@ -111,9 +113,9 @@ struct Console final : Component, Timer {
             repaint(20, 270, 832, 110);
         });
         proc.monitor.enabled.store(true);
-        for (int i = 0; i < 30; i++) {
+        for (int i = 0; i < knobCount; i++) {
             auto &k = knobs[i];
-            auto &d = spec[i];
+            auto &d = spec[knobKey(i)];
             addAndMakeVisible(k);
             k.setName(d.name);
             k.setTooltip(d.hint);
@@ -147,9 +149,9 @@ struct Console final : Component, Timer {
         sync();
     }
     void show(int n) {
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < int(std::size(tabs)); i++)
             tabs[i].setToggleState(i == n, dontSendNotification);
-        for (int i = 12; i < 30; i++)
+        for (int i = 12; i < knobCount; i++)
             knobs[i].setVisible((i - 12) / 6 == n);
         repaint();
     }
@@ -167,12 +169,12 @@ struct Console final : Component, Timer {
             side = mode;
             skin.tint = side ? flame : sea;
             title.setColour(TextEditor::focusedOutlineColourId, skin.tint);
-            for (int i = 0; i < 30; i++) {
+            for (int i = 0; i < knobCount; i++) {
                 links[i].reset();
-                auto *param = proc.slot[side].params[i];
+                auto *param = proc.slot[side].params[knobKey(i)];
                 links[i] = std::make_unique<Foundry::Tree::SliderAttachment>(
                     proc.state, param->getParameterID(), knobs[i]);
-                knobs[i].setDoubleClickReturnValue(true, spec[i].normal);
+                knobs[i].setDoubleClickReturnValue(true, spec[knobKey(i)].normal);
             }
             clean.setToggleState(!side, dontSendNotification);
             dirty.setToggleState(side, dontSendNotification);
@@ -327,10 +329,10 @@ struct Console final : Component, Timer {
             repaint(0, 648, 1032, 42);
         }
         String help;
-        for (int i = 0; i < 30; ++i)
+        for (int i = 0; i < knobCount; ++i)
             if (knobs[i].isShowing() &&
                 (knobs[i].isMouseOverOrDragging() || knobs[i].hasKeyboardFocus(true))) {
-                help = spec[i].hint;
+                help = spec[knobKey(i)].hint;
                 break;
             }
         if (help != hint || wheelHint != preset.isMouseOver() || dryHint != monitor.getToggleState()) {
@@ -618,14 +620,12 @@ struct Console final : Component, Timer {
         }
         if (g.clipRegionIntersects({22, 272, 828, 108}))
             graph(g);
-        for (int i = 0; i < 30; ++i)
+        for (int i = 0; i < knobCount; ++i)
             if (knobs[i].isVisible()) {
                 const auto bounds = knobs[i].getBounds();
-                text(g, String(spec[i].name), {bounds.getX(), bounds.getY() - 19, bounds.getWidth(), 21},
+                text(g, String(spec[knobKey(i)].name), {bounds.getX(), bounds.getY() - 19, bounds.getWidth(), 21},
                      i < 6 ? 18 : 17, i < 6 ? paper : Colour(0xffcbd0d1), true);
             }
-        text(g, "Drag EQ points to shape the tone", {380, 491, 276, 26}, 15, muted, false,
-             Justification::centredRight);
         if (g.clipRegionIntersects({864, 76, 156, 568}))
             meters(g);
         g.setColour(t);
@@ -639,7 +639,7 @@ struct Console final : Component, Timer {
              : preset.isMouseOver() ? String("Scroll to step through presets, or click the name to browse.")
                                  : (side ? "On Clean    /    " : "On Dirty    /    ") + alternate,
              {43, 653, 730, 31}, 16, notice ? t : paper, true, Justification::centredLeft);
-        text(g, String(graphRate / 1000, std::fmod(graphRate, 1000.f) == 0 ? 0 : 1) + " kHz    /    v1.2",
+        text(g, String(graphRate / 1000, std::fmod(graphRate, 1000.f) == 0 ? 0 : 1) + " kHz    /    v1.3",
              {790, 653, 212, 31}, 15, muted, true, Justification::centredRight);
     }
 };
