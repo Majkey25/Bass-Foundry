@@ -87,6 +87,15 @@ int main(int argc, char **argv) {
             auto writer = WavAudioFormat().createWriterFor(stream, opts);
             check(writer != nullptr && writer->writeFromAudioSampleBuffer(a, 0, n), "write");
         };
+        auto openEditor = [](AudioProcessor &p) {
+            auto close = [](AudioProcessorEditor *ui) {
+                ui->processor.editorBeingDeleted(ui);
+                delete ui;
+            };
+            std::unique_ptr<AudioProcessorEditor, decltype(close)> ui(p.createEditorAndMakeActive(), close);
+            check(ui != nullptr, "missing editor");
+            return ui;
+        };
         std::cout << params.size() << " parameters. Delay " << instance->getLatencySamples() << std::endl;
         for (int s = 0; s < 2; s++) {
             String prefix = s ? "dirty" : "clean";
@@ -104,8 +113,7 @@ int main(int argc, char **argv) {
             const auto peak = verify.getMagnitude(0, n);
             std::cout << prefix << " " << b.getSize() << " bytes, reload peak " << peak << std::endl;
             check(peak > .0001f, "silent reload");
-            std::unique_ptr<AudioProcessorEditor> editor(copy->createEditorAndMakeActive());
-            check(editor != nullptr, "missing editor");
+            auto editor = openEditor(*copy);
             check(editor->getWidth() > 600, "VST3 editor width");
             Foundry original;
             Foundry::set(*original.state.getParameter("channel"), float(s));
@@ -119,7 +127,7 @@ int main(int argc, char **argv) {
                                          std::min(128, n - offset));
                 original.processBlock(slice, empty);
             }
-            std::unique_ptr<AudioProcessorEditor> native(original.createEditorAndMakeActive());
+            auto native = openEditor(original);
             auto snapshot = [&](const String &suffix, int width) {
                 native->setSize(width, roundToInt(width * 690.0 / 1032));
                 auto image = native->createComponentSnapshot(native->getLocalBounds());
@@ -150,6 +158,28 @@ int main(int argc, char **argv) {
                 check(option->getToggleState() && visible == 18, "control page");
                 snapshot("-" + String(tab), 1032);
             }
+
+            native.reset();
+            original.prepareToPlay(sr, 128);
+            native = openEditor(original);
+            snapshot("-idle", 1032);
+            native.reset();
+            const auto longName = String::repeatedString("W", 58);
+            original.apply(s, longName, original.slot[s].values());
+            Foundry::set(*original.slot[s].params[0], -3.f);
+            original.meters[0].store(1.f);
+            original.meters[1].store(.88f);
+            native = openEditor(original);
+            auto *patch = dynamic_cast<TextButton *>(
+                native->getChildComponent(0)->findChildWithID("patch"));
+            check(patch && patch->getButtonText() == "*  " + longName
+                      && patch->getTooltip() == patch->getButtonText(),
+                  "long preset modification marker");
+            const auto display = native->createComponentSnapshot(native->getLocalBounds());
+            check(display.getPixelAt(905, 137) != display.getPixelAt(979, 137)
+                      && display.getPixelAt(905, 143) == display.getPixelAt(979, 143),
+                  "guarded output should stay one segment below full scale");
+            snapshot("-modified", 774);
 
             editor.reset();
             copy->releaseResources();

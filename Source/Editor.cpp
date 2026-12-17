@@ -141,9 +141,9 @@ struct Console final : Component, private Timer {
         src.setButtonText(
             mono ? String("Mono")
                  : StringArray{"L  /  Left", "R  /  Right", "L + R  /  Sum"}[int(proc.source->load())]);
-        const auto label = proc.label(side);
-        bool modified = proc.isModified(side);
-        preset.setButtonText(label + (modified ? "  *" : ""));
+        // Keep the marker visible when a long preset name is truncated.
+        const auto label = (proc.isModified(side) ? "*  " : "") + proc.label(side);
+        preset.setButtonText(label);
         if (preset.getTooltip() != label)
             preset.setTooltip(label);
     }
@@ -369,7 +369,7 @@ struct Console final : Component, private Timer {
                 const Colour colour = limit >= -1.25f ? Colour(0xffff6d5f)
                                       : limit > -10   ? Colour(0xffffc168)
                                                       : sea;
-                const bool peak = hold[c] > -60 && j == jlimit(0, 47, int(48 + hold[c] * .8f));
+                const bool peak = hold[c] >= limit && (j == 47 || hold[c] < limit + 1.25f);
                 g.setColour(levels[c] >= limit || peak ? colour : glass.interpolatedWith(colour, .125f));
                 g.fillRoundedRectangle(float(x), 417.f - 6 * j, 20.f, 4.f, 1.f);
             }
