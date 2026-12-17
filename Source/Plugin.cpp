@@ -69,18 +69,30 @@ String Foundry::label(int s) const {
 static Identifier snapshotKey(int side) {
     return side ? "dirtyBase" : "cleanBase";
 }
+static Identifier userKey(int side) {
+    return side ? "dirtyUser" : "cleanUser";
+}
 static String positions(const Values &v) {
     String values;
     for (int i = 0; i < Count; ++i)
         values << roundToInt((v[i] - spec[i].lo) / spec[i].step) << ',';
     return values;
 }
+int Foundry::factoryIndex(int s) const {
+    if (bool(state.state.getProperty(userKey(s), false)))
+        return -1;
+    const auto current = label(s);
+    const auto &list = bank(s);
+    for (size_t i = 0; i < list.size(); ++i)
+        if (current == list[i].name)
+            return int(i);
+    return -1;
+}
 bool Foundry::isModified(int s) const {
     const auto now = slot[s].values();
-    const auto current = label(s);
-    for (const auto &item : bank(s)) {
-        if (current != item.name)
-            continue;
+    const int index = factoryIndex(s);
+    if (index >= 0) {
+        const auto &item = bank(s)[size_t(index)];
         for (int i = 0; i < Count; ++i)
             if (std::abs(now[i] - item.values[i]) > spec[i].step * .45f)
                 return true;
@@ -93,15 +105,16 @@ void Foundry::set(Param &param, float val) {
     param.setValueNotifyingHost(param.convertTo0to1(val));
     param.endChangeGesture();
 }
-void Foundry::apply(int s, const String &title, const Values &v) {
+void Foundry::apply(int s, const String &title, const Values &v, bool user) {
     for (int i = 0; i < Count; i++)
         set(*slot[s].params[i], v[i]);
     state.state.setProperty(snapshotKey(s), positions(v), nullptr);
     state.state.setProperty(tag(s), title, nullptr);
+    state.state.setProperty(userKey(s), user, nullptr);
 }
 void Foundry::factory(int s, int number) {
     const auto &f = bank(s).at(size_t(number));
-    apply(s, f.name, f.values);
+    apply(s, f.name, f.values, false);
 }
 File Foundry::library(int s) {
     return File::getSpecialLocation(File::userApplicationDataDirectory)
@@ -131,6 +144,7 @@ Result Foundry::store(int s, const String &title) {
         return Result::fail("Could not write preset.");
     state.state.setProperty(snapshotKey(s), positions(v), nullptr);
     state.state.setProperty(tag(s), name, nullptr);
+    state.state.setProperty(userKey(s), true, nullptr);
     return Result::ok();
 }
 Result Foundry::recall(int s, const File &file) {
@@ -213,8 +227,15 @@ void Foundry::getStateInformation(MemoryBlock &out) {
 void Foundry::setStateInformation(const void *ptr, int bytes) {
     if (auto x = getXmlFromBinary(ptr, bytes); x && x->hasTagName("FOUNDRY")) {
         auto data = ValueTree::fromXml(*x);
-        if (data.isValid())
+        if (data.isValid()) {
+            // Version 1.1 saved a baseline but no origin. A saved patch with
+            // either newly introduced factory name could only be a user patch.
+            for (int s : {0, 1})
+                if (!data.hasProperty(userKey(s)) && data.hasProperty(snapshotKey(s)) &&
+                    data.getProperty(tag(s)).toString() == (s ? "Gritty Bass" : "Universal Bass"))
+                    data.setProperty(userKey(s), true, nullptr);
             state.replaceState(data);
+        }
     }
 }
 AudioProcessor *JUCE_CALLTYPE createPluginFilter() {

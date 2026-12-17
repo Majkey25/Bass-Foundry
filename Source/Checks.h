@@ -109,6 +109,21 @@ inline void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::Fi
     auto ok = q.recall(1, temp);
     require(temp.deleteFile(), "cleanup");
     require(ok.wasOk() && p.slot[1].values() == q.slot[1].values(), "user preset");
+    Foundry legacy, migrated;
+    for (int s : {0, 1}) {
+        const auto &list = bank(s);
+        legacy.apply(s, list.back().name, list[1].values);
+        require(legacy.factoryIndex(s) < 0 && !legacy.isModified(s), "same-name user preset");
+        legacy.state.state.removeProperty(s ? "dirtyUser" : "cleanUser", nullptr);
+        legacy.getStateInformation(state);
+        migrated.setStateInformation(state.getData(), int(state.getSize()));
+        require(migrated.factoryIndex(s) < 0 && !migrated.isModified(s), "1.1 user preset migration");
+        migrated.factory(s, int(list.size()) - 1);
+        migrated.getStateInformation(state);
+        legacy.setStateInformation(state.getData(), int(state.getSize()));
+        require(legacy.factoryIndex(s) == int(list.size()) - 1 && !legacy.isModified(s),
+                "same-name factory preset");
+    }
     auto bad = out.getChildFile("bad.bfpatch");
     bad.replaceWithText("<BASS_FOUNDRY version=\"1\"/>");
     require(q.recall(1, bad).failed() && p.slot[1].values() == q.slot[1].values(), "bad preset");

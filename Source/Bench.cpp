@@ -23,10 +23,15 @@ static void checkSpectrum() {
         fft.update(tap);
         auto peak = std::max_element(fft.levels.begin(), fft.levels.end());
         check(peak - fft.levels.begin() == 10 && std::abs(*peak + 12.0412f) < .02f, "spectrum level");
+        for (int tick = 0; tick < 3; ++tick)
+            check(!fft.update(tap), "spectrum flicker between large blocks");
     }
     for (int n = 0; n < 40; ++n)
         fft.update(tap);
     check(fft.levels[10] == panel::Spectrum::floorDb, "spectrum decay");
+    tone.fill(0);
+    tap.push(tone.data(), nullptr, 64);
+    check(!fft.update(tap), "stale spectrum after silent restart");
 }
 
 static void checkControls(Foundry &p, Component &console, int side) {
@@ -35,8 +40,9 @@ static void checkControls(Foundry &p, Component &console, int side) {
     check(patch != nullptr, "missing patch selector");
     const auto now = Time::getCurrentTime();
     const auto src = Desktop::getInstance().getMainMouseSource();
-    const auto event = [&](Component *target, Point<float> down, Point<float> pos) {
-        return MouseEvent(src, pos, ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0,
+    const auto event = [&](Component *target, Point<float> down, Point<float> pos,
+                           int button = ModifierKeys::leftButtonModifier) {
+        return MouseEvent(src, pos, button, 0, 0, 0, 0, 0,
                           target, target, now, down, now, 1, pos != down);
     };
     const auto wheel = event(patch, {}, {});
@@ -46,23 +52,55 @@ static void checkControls(Foundry &p, Component &console, int side) {
     check(p.label(side) == bank(side)[1].name, "next preset");
     patch->mouseWheelMove(wheel, {0, .2f, false, false, false});
     check(p.label(side) == bank(side)[0].name, "previous preset");
+    const auto tick = [&] { dynamic_cast<Timer &>(console).timerCallback(); };
+    const auto *button = dynamic_cast<TextButton *>(patch);
+    check(button != nullptr, "preset button");
     const auto values = p.slot[side].values();
     const auto other = p.slot[1 - side].values();
     const ToneResponse response(values, float(p.getSampleRate()));
     const auto span = std::log(std::min(20000., p.getSampleRate() * .49) / 20.);
     const auto hz = values[BodyHz];
     Point<float> start{float(144 + 672 * std::log(hz / 20) / span), 316 - 2 * response.magnitude(hz)};
+    console.mouseDown(event(&console, start, start, ModifierKeys::rightButtonModifier));
+    auto right = event(&console, start, start.translated(-12, 4), ModifierKeys::rightButtonModifier);
+    console.mouseDrag(right);
+    console.mouseUp(right);
+    check(p.slot[side].values() == values, "right button edited EQ");
     console.mouseDown(event(&console, start, start));
     Foundry::set(*p.state.getParameter("channel"), float(1 - side));
+    tick();
+    check(button->getButtonText() == p.label(side), "channel moved during drag");
     auto drag = event(&console, start, start.translated(9, -8));
     console.mouseDrag(drag);
     console.mouseUp(drag);
+    tick();
+    check(button->getButtonText() == p.label(1 - side), "deferred channel change");
     Foundry::set(*p.state.getParameter("channel"), float(side));
+    tick();
     const auto changed = p.slot[side].values();
-    check(changed[BodyHz] > hz && std::abs(changed[Body] - values[Body] - 2) < .01f
+    check(changed[BodyHz] > hz && std::abs(changed[Body] - values[Body] - 4) < .01f
               && other == p.slot[1 - side].values(), "EQ drag and channel automation");
     patch->mouseWheelMove(wheel, {0, -.2f, false, false, false});
     check(changed == p.slot[side].values(), "wheel replaced unsaved changes");
+    const auto moveNode = [&](Key key, float dx, float dy) {
+        const auto v = p.slot[side].values();
+        const ToneResponse plot(v, float(p.getSampleRate()));
+        Point<float> point{float(144 + 672 * std::log(v[key] / 20) / span),
+                           316 - 2 * plot.magnitude(v[key])};
+        console.mouseDown(event(&console, point, point));
+        auto move = event(&console, point, point.translated(dx, dy));
+        console.mouseDrag(move);
+        console.mouseUp(move);
+    };
+    moveNode(BiteHz, -10, 4);
+    const auto bite = p.slot[side].values();
+    check(bite[BiteHz] < changed[BiteHz] && std::abs(bite[Bite] - changed[Bite] + 2) < .01f, "Bite drag");
+    moveNode(Cab, 0, 18);
+    check(p.slot[side].values() == bite, "vertical Cab drag");
+    moveNode(Cab, 500, 0);
+    check(p.slot[side].values()[Cab] == spec[Cab].hi, "Cab upper bound");
+    moveNode(Cab, -500, 0);
+    check(p.slot[side].values()[Cab] == spec[Cab].lo, "Cab lower bound");
     p.factory(side, 0);
 }
 int main(int argc, char **argv) {

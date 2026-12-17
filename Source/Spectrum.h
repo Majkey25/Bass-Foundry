@@ -19,11 +19,21 @@ class Spectrum {
         history.fill(0);
         levels.fill(floorDb);
         cursor = 0;
+        emptyTicks = 4;
     }
 
     bool update(Foundry::Monitor &monitor) {
         const auto count = monitor.fifo.getNumReady();
+        // A 4096-sample host block can span three display ticks at 44.1 kHz.
+        // Hold the trace between blocks, then discard the stale FFT window.
+        if (!count && emptyTicks < 4) {
+            if (++emptyTicks < 4)
+                return false;
+            history.fill(0);
+            cursor = 0;
+        }
         if (count > 0) {
+            emptyTicks = 0;
             {
                 auto region = monitor.fifo.read(count);
                 const auto *src = monitor.samples.getReadPointer(0);
@@ -51,6 +61,6 @@ class Spectrum {
     juce::dsp::WindowingFunction<float> window{size, juce::dsp::WindowingFunction<float>::hann, true};
     std::array<float, size> history{};
     std::array<float, size * 2> data{};
-    int cursor = 0;
+    int cursor = 0, emptyTicks = 4;
 };
 } // namespace panel

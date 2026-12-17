@@ -35,8 +35,9 @@ class Foundry final : public juce::AudioProcessor {
     std::atomic<float> meters[3]{};
     std::atomic<float> *channel, *source, *bypass;
     juce::String label(int) const;
+    int factoryIndex(int) const;
     bool isModified(int) const;
-    void apply(int, const juce::String &, const bf::Values &);
+    void apply(int, const juce::String &, const bf::Values &, bool user = true);
     void factory(int, int);
     static juce::File library(int);
     juce::Result store(int, const juce::String &);

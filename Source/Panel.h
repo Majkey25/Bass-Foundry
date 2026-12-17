@@ -70,7 +70,7 @@ inline Image dialFace(bool alloy) {
 struct Skin final : LookAndFeel_V4 {
     Colour tint = sea;
     String bankTitle;
-    int bankSide = -1;
+    int bankSide = -1, bankIndex = -1;
     Image alloy = dialFace(true), carbon = dialFace(false);
     Skin() {
         setColour(Label::textColourId, paper);

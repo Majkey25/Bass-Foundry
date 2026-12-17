@@ -25,7 +25,7 @@ struct PatchButton final : TextButton {
     }
 };
 
-struct Console final : Component, private Timer {
+struct Console final : Component, Timer {
     Foundry &proc;
     Skin skin;
     Spectrum spectrum;
@@ -189,14 +189,14 @@ struct Console final : Component, private Timer {
         // Keep the marker visible when a long preset name is truncated.
         const auto current = proc.label(side);
         const auto label = (proc.isModified(side) ? "*  " : "") + current;
-        if (preset.getButtonText() != label || skin.bankSide != side) {
+        const int factory = proc.factoryIndex(side);
+        if (skin.bankSide != side || skin.bankIndex != factory) {
             skin.bankSide = side;
-            const auto &list = bank(side);
+            skin.bankIndex = factory;
             skin.bankTitle = "My presets";
-            for (size_t n = 0; n < list.size(); ++n)
-                if (current == list[n].name)
-                    skin.bankTitle = "Factory   " + String(int(n + 1)).paddedLeft('0', 2) + " / "
-                                     + String(int(list.size()));
+            if (factory >= 0)
+                skin.bankTitle = "Factory   " + String(factory + 1).paddedLeft('0', 2) + " / "
+                                 + String(int(bank(side).size()));
             preset.repaint();
         }
         preset.setButtonText(label);
@@ -232,14 +232,14 @@ struct Console final : Component, private Timer {
         const auto files = patches();
         const int n = int(list.size()) + files.size();
         const auto name = proc.label(side);
-        int index = direction > 0 ? -1 : 0;
-        for (int i = 0; i < n; ++i) {
-            const auto key = i < int(list.size()) ? String(list[size_t(i)].name)
-                                                  : files[i - int(list.size())].getFileNameWithoutExtension();
-            if (name == key) {
-                index = i;
-                break;
-            }
+        int index = proc.factoryIndex(side);
+        if (index < 0) {
+            index = direction > 0 ? -1 : 0;
+            for (int i = 0; i < files.size(); ++i)
+                if (files[i].getFileNameWithoutExtension() == name) {
+                    index = int(list.size()) + i;
+                    break;
+                }
         }
         recall((index + direction + n) % n, files);
     }
@@ -248,14 +248,17 @@ struct Console final : Component, private Timer {
         PopupMenu m;
         int n = 0;
         m.addSectionHeader(side ? "Dirty presets" : "Clean presets");
-        for (auto &f : bank(side))
-            m.addItem(++n, f.name, true, proc.label(side) == f.name);
+        const int factory = proc.factoryIndex(side);
+        for (auto &f : bank(side)) {
+            ++n;
+            m.addItem(n, f.name, true, factory == n - 1);
+        }
         if (!files.isEmpty()) {
             m.addSeparator();
             m.addSectionHeader("My presets");
             for (auto &f : files)
                 m.addItem(++n, f.getFileNameWithoutExtension(), true,
-                          proc.label(side) == f.getFileNameWithoutExtension());
+                          factory < 0 && proc.label(side) == f.getFileNameWithoutExtension());
         }
         m.showMenuAsync(PopupMenu::Options().withTargetComponent(&preset).withMinimumWidth(264),
                         [self = SafePointer<Console>(this), files, s = side](int id) {
@@ -442,7 +445,7 @@ struct Console final : Component, private Timer {
         };
         change(node.frequency, startFrequency * std::exp(graphSpan() * e.getDistanceFromDragStartX() / 672));
         if (node.gain != Count)
-            change(node.gain, startGain - e.getDistanceFromDragStartY() * .25f);
+            change(node.gain, startGain - e.getDistanceFromDragStartY() * .5f);
         updateDisplay();
     }
     void finishNode() {
