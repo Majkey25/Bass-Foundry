@@ -211,7 +211,12 @@ inline const std::vector<Patch> &bank(int side) {
           {BodyHz, 180},
           {High, -2},
           {Cab, 4700},
-          {Output, 0}}}};
+          {Output, 0}}},
+        {"Universal Bass",
+         {{Model, 1}, {Input, 4}, {Compress, 37}, {Attack, 20}, {Release, 110}, {Ratio, 2.5},
+          {Drive, 22}, {Blend, 43}, {Bass, 2.3}, {Body, 1.3}, {BodyHz, 210}, {Bite, 1},
+          {BiteHz, 1200}, {High, .4}, {Cab, 8500}, {Rumble, 23}, {Split, 125}, {Bias, 14},
+          {Output, -.5}}}};
     static const std::vector<Patch> dirty{
         {"Flying Whales",
          {{Model, 2},  {Input, 8},    {Compress, 63}, {Attack, 7},    {Release, 78}, {Ratio, 4},
@@ -403,7 +408,12 @@ inline const std::vector<Patch> &bank(int side) {
           {Bass, 6},
           {Width, 32},
           {Gate, -64},
-          {Output, -7.3}}}};
+          {Output, -7.3}}},
+        {"Gritty Bass",
+         {{Model, 2}, {Input, 7}, {Compress, 55}, {Attack, 10}, {Release, 85}, {Ratio, 3.5},
+          {Drive, 86}, {Blend, 94}, {Low, 174}, {Split, 110}, {Rumble, 22}, {Bass, 7},
+          {Body, -3.8}, {BodyHz, 490}, {Bite, 4.8}, {BiteHz, 1370}, {High, 2}, {Cab, 5900},
+          {Tight, 55}, {Bias, 24}, {Width, 33}, {Gate, -70}, {Synth, 12}, {Output, -4.1}}}};
     return side == 0 ? clean : dirty;
 }
 } // namespace bf

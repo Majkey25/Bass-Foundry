@@ -1,6 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Plugin.h"
 #include "Checks.h"
+#include "Spectrum.h"
 #include <iostream>
 #include <stdexcept>
 using namespace juce;
@@ -8,9 +9,66 @@ static void check(bool ok, const String &msg) {
     if (!ok)
         throw std::runtime_error(msg.toStdString());
 }
+static void checkSpectrum() {
+    Foundry::Monitor tap;
+    panel::Spectrum fft;
+    std::array<float, panel::Spectrum::size> tone{};
+    for (int i = 0; i < int(tone.size()); ++i)
+        tone[i] = .25f * std::sin(i * (2 * bf::pi * 10 / tone.size()));
+    tap.push(tone.data(), nullptr, int(tone.size()));
+    check(tap.fifo.getNumReady() == 0, "inactive spectrum");
+    tap.enabled.store(true);
+    for (int n = 0; n < 8; ++n) {
+        tap.push(tone.data(), n % 2 ? tone.data() : nullptr, int(tone.size()));
+        fft.update(tap);
+        auto peak = std::max_element(fft.levels.begin(), fft.levels.end());
+        check(peak - fft.levels.begin() == 10 && std::abs(*peak + 12.0412f) < .02f, "spectrum level");
+    }
+    for (int n = 0; n < 40; ++n)
+        fft.update(tap);
+    check(fft.levels[10] == panel::Spectrum::floorDb, "spectrum decay");
+}
+
+static void checkControls(Foundry &p, Component &console, int side) {
+    using namespace bf;
+    auto *patch = console.findChildWithID("patch");
+    check(patch != nullptr, "missing patch selector");
+    const auto now = Time::getCurrentTime();
+    const auto src = Desktop::getInstance().getMainMouseSource();
+    const auto event = [&](Component *target, Point<float> down, Point<float> pos) {
+        return MouseEvent(src, pos, ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0,
+                          target, target, now, down, now, 1, pos != down);
+    };
+    const auto wheel = event(patch, {}, {});
+    patch->mouseWheelMove(wheel, {0, -.2f, false, false, true});
+    check(p.label(side) == bank(side)[0].name, "inertial scrolling");
+    patch->mouseWheelMove(wheel, {0, -.2f, false, false, false});
+    check(p.label(side) == bank(side)[1].name, "next preset");
+    patch->mouseWheelMove(wheel, {0, .2f, false, false, false});
+    check(p.label(side) == bank(side)[0].name, "previous preset");
+    const auto values = p.slot[side].values();
+    const auto other = p.slot[1 - side].values();
+    const ToneResponse response(values, float(p.getSampleRate()));
+    const auto span = std::log(std::min(20000., p.getSampleRate() * .49) / 20.);
+    const auto hz = values[BodyHz];
+    Point<float> start{float(144 + 672 * std::log(hz / 20) / span), 316 - 2 * response.magnitude(hz)};
+    console.mouseDown(event(&console, start, start));
+    Foundry::set(*p.state.getParameter("channel"), float(1 - side));
+    auto drag = event(&console, start, start.translated(9, -8));
+    console.mouseDrag(drag);
+    console.mouseUp(drag);
+    Foundry::set(*p.state.getParameter("channel"), float(side));
+    const auto changed = p.slot[side].values();
+    check(changed[BodyHz] > hz && std::abs(changed[Body] - values[Body] - 2) < .01f
+              && other == p.slot[1 - side].values(), "EQ drag and channel automation");
+    patch->mouseWheelMove(wheel, {0, -.2f, false, false, false});
+    check(changed == p.slot[side].values(), "wheel replaced unsaved changes");
+    p.factory(side, 0);
+}
 int main(int argc, char **argv) {
     try {
         ScopedJuceInitialiser_GUI gui;
+        checkSpectrum();
         check(argc >= 4, "Bench <vst3> <stereo WAV or --tone> <output folder>");
         auto path = File::getCurrentWorkingDirectory().getChildFile(argv[1]);
         auto input = File::getCurrentWorkingDirectory().getChildFile(argv[2]);
@@ -119,6 +177,7 @@ int main(int argc, char **argv) {
             Foundry::set(*original.state.getParameter("channel"), float(s));
             original.setPlayConfigDetails(2, 2, sr, 128);
             original.prepareToPlay(sr, 128);
+            original.monitor.enabled.store(true);
             AudioBuffer<float> preview;
             preview.makeCopyOf(in);
             MidiBuffer empty;
@@ -163,7 +222,9 @@ int main(int argc, char **argv) {
             original.prepareToPlay(sr, 128);
             native = openEditor(original);
             snapshot("-idle", 1032);
+            checkControls(original, *native->getChildComponent(0), s);
             native.reset();
+            check(!original.monitor.enabled.load(), "editor left monitor running");
             const auto longName = String::repeatedString("W", 58);
             original.apply(s, longName, original.slot[s].values());
             Foundry::set(*original.slot[s].params[0], -3.f);

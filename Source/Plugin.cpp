@@ -199,6 +199,7 @@ void Foundry::processBlock(AudioBuffer<float> &b, MidiBuffer &) {
         peaks[2] = std::max(peaks[2],
                             std::lerp(slot[0].engine.reduction, slot[1].engine.reduction, morph) * (1 - dry));
     }
+    monitor.push(l, r, n);
     for (int i = 0; i < 3; i++) {
         float prev = meters[i].load();
         if (peaks[i] > prev)

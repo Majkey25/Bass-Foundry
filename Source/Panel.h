@@ -69,6 +69,8 @@ inline Image dialFace(bool alloy) {
 
 struct Skin final : LookAndFeel_V4 {
     Colour tint = sea;
+    String bankTitle;
+    int bankSide = -1;
     Image alloy = dialFace(true), carbon = dialFace(false);
     Skin() {
         setColour(Label::textColourId, paper);
@@ -92,8 +94,8 @@ struct Skin final : LookAndFeel_V4 {
         const auto r = b.getLocalBounds().toFloat().reduced(.6f);
         const bool on = b.getToggleState();
         const bool focus = b.hasKeyboardFocus(false);
-        if (id == "tab") {
-            if (on || over)
+        if (id == "tab" || id == "spectrum") {
+            if (id == "tab" && (on || over))
                 line(g, on ? tint : muted, 8, r.getBottom() - 2, r.getWidth() - 16, 2);
             if (focus) {
                 g.setColour(muted);
@@ -118,8 +120,13 @@ struct Skin final : LookAndFeel_V4 {
         const auto on = b.getToggleState();
         const float cx = r.getWidth() * .5f, cy = r.getHeight() * .5f;
         if (id == "patch" || id == "src") {
-            text(g, name, r.withTrimmedLeft(12).withTrimmedRight(29), id == "patch" ? 19 : 16, paper, true,
-                 Justification::centredLeft);
+            const auto body = r.withTrimmedLeft(14).withTrimmedRight(30);
+            if (id == "patch") {
+                text(g, bankTitle, body.withY(3).withHeight(17), 14, tint, true, Justification::centredLeft);
+                text(g, name, body.withY(18).withHeight(26), 20, paper, true, Justification::centredLeft);
+            } else {
+                text(g, name, body, 16, paper, true, Justification::centredLeft);
+            }
             float x = r.getRight() - 17.f;
             Path p;
             p.startNewSubPath(x - 4, cy - 2);
@@ -153,6 +160,13 @@ struct Skin final : LookAndFeel_V4 {
                 }
             stroke(g, symbol, on ? tint : muted);
             text(g, name, r.withTrimmedLeft(33), 17, on ? tint : paper, true);
+        } else if (id == "spectrum") {
+            const auto c = on ? tint : muted;
+            for (int i = 0; i < 6; ++i) {
+                const float h = std::array<float, 6>{6, 13, 16, 8, 11, 5}[i];
+                line(g, c, 12.f + 4 * i, cy + 8 - h, 2.5f, h);
+            }
+            text(g, name, r.withTrimmedLeft(35), 16, c, true);
         } else if (id == "dry") {
             const Colour col = on ? ink : paper;
             Path ring;
@@ -173,7 +187,7 @@ struct Skin final : LookAndFeel_V4 {
             text(g, name, r.withTrimmedLeft(21), 16, paper, true);
         } else {
             const bool tab = id == "tab";
-            text(g, name, r, 17, tab ? (on ? tint : muted) : (on ? ink : paper), true);
+            text(g, name, r, tab ? 17 : 18, tab ? (on ? tint : muted) : (on ? ink : paper), true);
         }
     }
 

@@ -1,19 +1,43 @@
 #include "Panel.h"
+#include "Spectrum.h"
 using namespace juce;
 using namespace bf;
 using namespace panel;
 namespace {
+struct PatchButton final : TextButton {
+    std::function<void(int)> onStep;
+    float travel = 0;
+    int64 lastWheel = 0;
+
+    void mouseWheelMove(const MouseEvent &e, const MouseWheelDetails &w) override {
+        if (w.isInertial || w.deltaY == 0 || !onStep)
+            return;
+        const auto now = e.eventTime.toMilliseconds();
+        if (now - lastWheel > 320 || travel * w.deltaY < 0)
+            travel = 0;
+        lastWheel = now;
+        travel += w.deltaY;
+        if (!w.isSmooth || std::abs(travel) >= .12f) {
+            const int direction = travel > 0 ? -1 : 1;
+            travel = 0;
+            onStep(direction);
+        }
+    }
+};
+
 struct Console final : Component, private Timer {
     Foundry &proc;
     Skin skin;
-    TextButton clean{"CLEAN"}, dirty{"DIRTY"}, prev{"<"}, next{">"}, preset, save{"Save as"}, monitor{"Dry"},
-        src;
+    Spectrum spectrum;
+    TextButton analyse{"Output spectrum"};
+    TextButton clean{"Clean"}, dirty{"Dirty"}, prev{"<"}, next{">"}, save{"Save as"}, monitor{"Dry"}, src;
+    PatchButton preset;
     TextButton circuit[6], tabs[3];
     Slider knobs[30];
     std::unique_ptr<Foundry::Tree::SliderAttachment> links[30];
     TextEditor title;
     TooltipWindow tips{this, 650};
-    String message;
+    String message, alternate;
     int side = -1, notice = 0, activeDrags = 0;
     float levels[3]{-72, -72, 0};
     explicit Console(Foundry &p) : proc(p) {
@@ -29,23 +53,29 @@ struct Console final : Component, private Timer {
         src.setComponentID("src");
         monitor.setComponentID("dry");
         save.setComponentID("save");
-        prev.setTitle("Previous factory preset");
-        next.setTitle("Next factory preset");
-        prev.setTooltip("Previous factory preset");
-        next.setTooltip("Next factory preset");
-        button(clean, 252, 18, 82, 40, [this] { select(0); });
-        button(dirty, 338, 18, 82, 40, [this] { select(1); });
-        button(prev, 444, 18, 36, 40, [this] { step(-1); });
-        button(next, 764, 18, 36, 40, [this] { step(1); });
+        prev.setTitle("Previous preset");
+        next.setTitle("Next preset");
+        prev.setTooltip("Previous preset");
+        next.setTooltip("Next preset");
+        button(clean, 232, 16, 80, 44, [this] { select(0); });
+        button(dirty, 316, 16, 80, 44, [this] { select(1); });
+        button(prev, 412, 16, 36, 44, [this] { step(-1); });
+        button(next, 756, 16, 36, 44, [this] { step(1); });
         preset.setComponentID("patch");
-        button(preset, 484, 18, 276, 40, [this] { menu(); });
-        button(save, 812, 18, 98, 40, [this] {
+        preset.onStep = [this](int direction) {
+            if (proc.isModified(side))
+                notify("Save your changes or use an arrow to replace them.");
+            else
+                step(direction);
+        };
+        button(preset, 452, 14, 300, 48, [this] { menu(); });
+        button(save, 808, 16, 104, 44, [this] {
             if (title.isVisible())
                 commit();
             else
                 beginSave();
         });
-        button(monitor, 922, 18, 86, 40, [this] {
+        button(monitor, 920, 16, 88, 44, [this] {
             Foundry::set(*proc.state.getParameter("dry"), proc.bypass->load() > .5f ? 0.f : 1.f);
             sync();
         });
@@ -61,7 +91,7 @@ struct Console final : Component, private Timer {
         for (int i = 0; i < 6; i++) {
             circuit[i].setComponentID("circuit");
             circuit[i].setButtonText(circuits[i]);
-            button(circuit[i], 26 + 138 * i, 86, 130, 34, [this, i] {
+            button(circuit[i], 26 + 138 * i, 84, 130, 36, [this, i] {
                 Foundry::set(*proc.slot[side].params[Model], float(i));
                 sync();
             });
@@ -71,6 +101,16 @@ struct Console final : Component, private Timer {
             tabs[i].setButtonText(StringArray{"Dynamics", "Effects", "Advanced"}[i]);
             button(tabs[i], 22 + 118 * i, 487, 116, 37, [this, i] { show(i); });
         }
+        analyse.setComponentID("spectrum");
+        analyse.setTooltip("Show the mono output behind the EQ curve, from -72 to 0 dBFS.");
+        analyse.setToggleState(true, dontSendNotification);
+        analyse.setClickingTogglesState(true);
+        button(analyse, 678, 489, 168, 32, [this] {
+            proc.monitor.enabled.store(analyse.getToggleState());
+            spectrum.clear();
+            repaint(20, 270, 832, 110);
+        });
+        proc.monitor.enabled.store(true);
         for (int i = 0; i < 30; i++) {
             auto &k = knobs[i];
             auto &d = spec[i];
@@ -88,7 +128,8 @@ struct Console final : Component, private Timer {
             k.onDragEnd = [this] { --activeDrags; };
             k.setMouseDragSensitivity(195);
             k.setScrollWheelEnabled(true);
-            k.setBounds(27 + 138 * (i % 6), i < 6 ? 154 : i < 12 ? 391 : 548, 128, i < 6 ? 122 : 90);
+            k.setBounds(27 + 138 * (i % 6), i < 6 ? 152 : i < 12 ? 400 : 548, 128,
+                        i < 6 ? 118 : i < 12 ? 84 : 90);
         }
         show(0);
         timerCallback();
@@ -96,6 +137,9 @@ struct Console final : Component, private Timer {
     }
     ~Console() override {
         stopTimer();
+        proc.monitor.enabled.store(false);
+        proc.monitor.fifo.finishedRead(proc.monitor.fifo.getNumReady());
+        finishNode();
         setLookAndFeel(nullptr);
     }
     void select(int s) {
@@ -118,6 +162,7 @@ struct Console final : Component, private Timer {
                     editor && knob.isParentOf(editor))
                     return;
         if (mode != side && activeDrags == 0) {
+            setProbe(-1, -1);
             cancelSave();
             side = mode;
             skin.tint = side ? flame : sea;
@@ -142,47 +187,81 @@ struct Console final : Component, private Timer {
             mono ? String("Mono")
                  : StringArray{"L  /  Left", "R  /  Right", "L + R  /  Sum"}[int(proc.source->load())]);
         // Keep the marker visible when a long preset name is truncated.
-        const auto label = (proc.isModified(side) ? "*  " : "") + proc.label(side);
+        const auto current = proc.label(side);
+        const auto label = (proc.isModified(side) ? "*  " : "") + current;
+        if (preset.getButtonText() != label || skin.bankSide != side) {
+            skin.bankSide = side;
+            const auto &list = bank(side);
+            skin.bankTitle = "My presets";
+            for (size_t n = 0; n < list.size(); ++n)
+                if (current == list[n].name)
+                    skin.bankTitle = "Factory   " + String(int(n + 1)).paddedLeft('0', 2) + " / "
+                                     + String(int(list.size()));
+            preset.repaint();
+        }
         preset.setButtonText(label);
         if (preset.getTooltip() != label)
             preset.setTooltip(label);
+        const auto other = proc.label(1 - side);
+        if (alternate != other) {
+            alternate = other;
+            repaint(0, 648, 1032, 42);
+        }
     }
-    void step(int direction) {
-        cancelSave();
-        auto &list = bank(side);
-        int n = int(list.size());
-        int index = direction > 0 ? -1 : 0;
-        for (int i = 0; i < n; ++i)
-            if (proc.label(side) == list[size_t(i)].name)
-                index = i;
-        proc.factory(side, (index + direction + n) % n);
-        sync();
-    }
-    void menu() {
+    Array<File> patches() const {
         auto files = Foundry::library(side).findChildFiles(File::findFiles, false, "*.bfpatch");
         files.sort();
+        return files;
+    }
+    void recall(int index, const Array<File> &files) {
+        const int n = int(bank(side).size());
+        if (index >= 0 && index < n)
+            proc.factory(side, index);
+        else if (isPositiveAndBelow(index - n, files.size())) {
+            if (auto result = proc.recall(side, files[index - n]); result.failed())
+                notify(result.getErrorMessage());
+        }
+        sync();
+        updateDisplay();
+    }
+    void step(int direction) {
+        if (activeDrags || title.isVisible() || side != int(proc.channel->load()))
+            return;
+        cancelSave();
+        const auto &list = bank(side);
+        const auto files = patches();
+        const int n = int(list.size()) + files.size();
+        const auto name = proc.label(side);
+        int index = direction > 0 ? -1 : 0;
+        for (int i = 0; i < n; ++i) {
+            const auto key = i < int(list.size()) ? String(list[size_t(i)].name)
+                                                  : files[i - int(list.size())].getFileNameWithoutExtension();
+            if (name == key) {
+                index = i;
+                break;
+            }
+        }
+        recall((index + direction + n) % n, files);
+    }
+    void menu() {
+        auto files = patches();
         PopupMenu m;
         int n = 0;
-        m.addSectionHeader(side ? "DIRTY   /   FACTORY" : "CLEAN   /   FACTORY");
+        m.addSectionHeader(side ? "Dirty presets" : "Clean presets");
         for (auto &f : bank(side))
             m.addItem(++n, f.name, true, proc.label(side) == f.name);
         if (!files.isEmpty()) {
             m.addSeparator();
-            m.addSectionHeader("MY PRESETS");
+            m.addSectionHeader("My presets");
             for (auto &f : files)
                 m.addItem(++n, f.getFileNameWithoutExtension(), true,
                           proc.label(side) == f.getFileNameWithoutExtension());
         }
         m.showMenuAsync(PopupMenu::Options().withTargetComponent(&preset).withMinimumWidth(264),
                         [self = SafePointer<Console>(this), files, s = side](int id) {
-                            if (!self || !id || self->side != s)
+                            if (!self || !id || self->side != s || int(self->proc.channel->load()) != s)
                                 return;
-                            const int count = int(bank(s).size());
-                            if (id <= count)
-                                self->proc.factory(s, id - 1);
-                            else if (auto r = self->proc.recall(s, files[id - 1 - count]); r.failed())
-                                self->notify(r.getErrorMessage());
-                            self->sync();
+                            self->recall(id - 1, files);
                         });
     }
     void sourceMenu() {
@@ -232,13 +311,16 @@ struct Console final : Component, private Timer {
         notice = 135;
         repaint(0, 648, 1032, 42);
     }
+    bool wheelHint = false, dryHint = false;
     void updateDisplay() {
         const auto v = proc.slot[side].values();
-        const auto rate = proc.getSampleRate() > 0 ? float(proc.getSampleRate()) : 48000.f;
+        const auto rate = proc.getSampleRate() >= 8000 ? float(proc.getSampleRate()) : 48000.f;
         if (plotted != v || graphRate != rate) {
+            if (graphRate != rate)
+                spectrum.clear();
             plotted = v;
             graphRate = rate;
-            repaint(16, 282, 840, 92);
+            repaint(16, 270, 840, 110);
             repaint(0, 648, 1032, 42);
         }
         String help;
@@ -248,7 +330,9 @@ struct Console final : Component, private Timer {
                 help = spec[i].hint;
                 break;
             }
-        if (help != hint) {
+        if (help != hint || wheelHint != preset.isMouseOver() || dryHint != monitor.getToggleState()) {
+            wheelHint = preset.isMouseOver();
+            dryHint = monitor.getToggleState();
             hint = help;
             repaint(0, 648, 1032, 42);
         }
@@ -256,6 +340,8 @@ struct Console final : Component, private Timer {
     void timerCallback() override {
         sync();
         updateDisplay();
+        if (analyse.getToggleState() && spectrum.update(proc.monitor))
+            repaint(20, 270, 832, 110);
         bool changed = false;
         for (int i = 0; i < 3; i++) {
             const float v = proc.meters[i].exchange(0);
@@ -280,80 +366,192 @@ struct Console final : Component, private Timer {
             repaint(866, 108, 156, 422);
     }
 
-    int probeX = -1;
-    void setProbe(int x) {
-        if (x == probeX)
+    // The graph uses the same parameters as the dials. Pin each gesture to the
+    // slot that owned it on mouse-down, even if a host automates Channel.
+    struct Node {
+        Key frequency, gain;
+        const char *name;
+    };
+    static constexpr Node nodes[]{{BodyHz, Body, "Body"}, {BiteHz, Bite, "Bite"}, {Cab, Count, "Cab cut"}};
+    int probeX = -1, hotNode = -1, dragged = -1;
+    float startFrequency = 0, startGain = 0;
+    float graphLimit() const { return std::min(20000.f, graphRate * .49f); }
+    float graphSpan() const { return std::log(graphLimit() / 20); }
+    float graphX(float hz) const { return 144 + 672 * std::log(hz / 20) / graphSpan(); }
+    static float graphY(float dB) { return 316 - jlimit(-18.f, 18.f, dB) * 2; }
+    int hitNode(Point<float> point) const {
+        float nearest = 12.f;
+        int hit = -1;
+        const ToneResponse response(plotted, graphRate);
+        for (int i = 0; i < 3; ++i) {
+            const float hz = plotted[nodes[i].frequency];
+            if (hz > graphLimit())
+                continue;
+            const auto distance = point.getDistanceFrom({graphX(hz), graphY(response.magnitude(hz))});
+            if (distance < nearest) {
+                nearest = distance;
+                hit = i;
+            }
+        }
+        return hit;
+    }
+    void setProbe(int x, int node) {
+        if (x == probeX && node == hotNode)
             return;
         probeX = x;
-        repaint(20, 280, 832, 94);
+        hotNode = node;
+        setMouseCursor(node < 0 ? MouseCursor::NormalCursor
+                                : node == 2 ? MouseCursor::LeftRightResizeCursor
+                                            : MouseCursor::DraggingHandCursor);
+        repaint(20, 270, 832, 110);
     }
     void mouseMove(const MouseEvent &e) override {
-        setProbe(Rectangle<int>(136, 284, 681, 86).contains(e.getPosition()) ? e.x : -1);
+        if (Rectangle<int>(132, 274, 696, 102).contains(e.getPosition()))
+            setProbe(jlimit(144, 816, e.x), hitNode(e.position));
+        else
+            setProbe(-1, -1);
     }
-    void mouseExit(const MouseEvent &) override { setProbe(-1); }
+    void mouseExit(const MouseEvent &) override {
+        if (dragged < 0)
+            setProbe(-1, -1);
+    }
+    void mouseDown(const MouseEvent &e) override {
+        if (!e.mods.isLeftButtonDown() || activeDrags || int(proc.channel->load()) != side)
+            return;
+        dragged = hitNode(e.position);
+        if (dragged < 0)
+            return;
+        ++activeDrags;
+        const auto node = nodes[dragged];
+        auto &slot = proc.slot[side];
+        startFrequency = slot.raw[node.frequency]->load();
+        slot.params[node.frequency]->beginChangeGesture();
+        if (node.gain != Count) {
+            startGain = slot.raw[node.gain]->load();
+            slot.params[node.gain]->beginChangeGesture();
+        }
+        setProbe(-1, dragged);
+    }
+    void mouseDrag(const MouseEvent &e) override {
+        if (dragged < 0)
+            return;
+        const auto node = nodes[dragged];
+        const auto change = [&](Key key, float value) {
+            auto &param = *proc.slot[side].params[key];
+            param.setValueNotifyingHost(param.convertTo0to1(jlimit(spec[key].lo, spec[key].hi, value)));
+        };
+        change(node.frequency, startFrequency * std::exp(graphSpan() * e.getDistanceFromDragStartX() / 672));
+        if (node.gain != Count)
+            change(node.gain, startGain - e.getDistanceFromDragStartY() * .25f);
+        updateDisplay();
+    }
+    void finishNode() {
+        if (dragged < 0)
+            return;
+        const auto node = nodes[dragged];
+        auto &slot = proc.slot[side];
+        if (node.gain != Count)
+            slot.params[node.gain]->endChangeGesture();
+        slot.params[node.frequency]->endChangeGesture();
+        --activeDrags;
+        dragged = -1;
+        setProbe(-1, -1);
+    }
+    void mouseUp(const MouseEvent &e) override {
+        finishNode();
+        mouseMove(e);
+    }
+    void drawSpectrum(Graphics &g) const {
+        // Take the peak in each log-frequency column. Interpolate narrow
+        // columns between FFT bins so the bottom octave stays continuous.
+        const float span = graphSpan();
+        const auto bin = [&](float column) {
+            return 20 * std::exp(column * span / 112) * Spectrum::size / graphRate;
+        };
+        const auto &levels = spectrum.levels;
+        for (int i = 0; i < 112; ++i) {
+            const float center = bin(i + .5f);
+            const int lower = int(center);
+            auto level = std::lerp(levels[lower], levels[lower + 1], center - lower);
+            const auto upper = bin(float(i + 1));
+            for (int k = int(std::ceil(bin(float(i)))); k < upper; ++k)
+                level = std::max(level, levels[k]);
+            const float h = jlimit(0.f, 72.f, level - Spectrum::floorDb);
+            if (h > .5f)
+                line(g, skin.tint.withAlpha(.22f), 144.f + i * 6, 352 - h, 4.f, h);
+        }
+    }
     void graph(Graphics &g) const {
         const Colour t = skin.tint;
-        const Rectangle<float> display{24, 284, 824, 86};
-        g.setColour(glass);
+        const Rectangle<float> display{24, 274, 824, 104};
+        g.setColour(Colour(0xff0d1012));
         g.fillRoundedRectangle(display, 5);
-        g.setColour(Colour(0xff3d4143));
+        g.setColour(Colour(0xff43494c));
         g.drawRoundedRectangle(display, 5, 1);
-        text(g, "EQ + Cab", {30, 292, 76, 21}, 17, paper, true);
-        if (probeX < 0) {
-            text(g, "+18 dB", {30, 317, 76, 18}, 15, muted);
-            text(g, "-18 dB", {30, 337, 76, 18}, 15, muted);
-        }
-        line(g, edge, 110, 294, 1, 66);
-
-        const float maxFreq = std::min(20000.f, graphRate * .49f);
-        const float span = std::log(maxFreq / 20);
-        const auto at = [span](float hz) { return 136 + 680 * std::log(hz / 20) / span; };
-        const auto y = [](float dB) { return 321 - jlimit(-18.f, 18.f, dB) * 1.56f; };
+        line(g, edge, 118, 284, 1, 84);
+        const ToneResponse response(plotted, graphRate);
         for (int f : {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000}) {
-            if (f > maxFreq)
+            if (f > graphLimit())
                 continue;
-            const auto x = at(float(f));
-            line(g, Colour(0xff242b2e), x, 293, 1, 57);
-            text(g, f < 1000 ? String(f) : String(f / 1000) + "k", {roundToInt(x) - 19, 350, 38, 17}, 14,
-                 muted);
+            const auto x = graphX(float(f));
+            line(g, Colour(0xff252c2e), x, 280, 1, 73);
+            text(g, f < 1000 ? String(f) : String(f / 1000) + "k", {roundToInt(x) - 19, 354, 38, 20},
+                 15, muted);
         }
         for (int dB : {-12, -6, 0, 6, 12})
-            line(g, dB == 0 ? Colour(0xff485257) : Colour(0xff202629), 136, y(float(dB)), 680);
-        const ToneResponse response(plotted, graphRate);
+            line(g, dB == 0 ? Colour(0xff636c70) : Colour(0xff202629), 144, graphY(float(dB)), 672);
+        if (analyse.getToggleState())
+            drawSpectrum(g);
         Path path;
-        for (int i = 0; i <= 340; ++i) {
-            const auto freq = 20 * std::exp(span * i / 340);
-            const auto height = y(response.magnitude(freq));
+        for (int i = 0; i <= 336; ++i) {
+            const auto freq = 20 * std::exp(graphSpan() * i / 336);
+            const auto height = graphY(response.magnitude(freq));
             if (i == 0)
-                path.startNewSubPath(136, height);
+                path.startNewSubPath(144, height);
             else
-                path.lineTo(136.f + i * 2, height);
+                path.lineTo(144.f + i * 2, height);
         }
         Path fill(path);
-        fill.lineTo(816, 350);
-        fill.lineTo(136, 350);
+        fill.lineTo(816, 353);
+        fill.lineTo(144, 353);
         fill.closeSubPath();
-        g.setGradientFill(ColourGradient(t.withAlpha(.32f), 0, 291, t.withAlpha(.015f), 0, 350, false));
+        g.setGradientFill(ColourGradient(t.withAlpha(.32f), 0, 280, t.withAlpha(.015f), 0, 353, false));
         g.fillPath(fill);
         stroke(g, path, t, 2.f);
-        for (float f : {plotted[BodyHz], plotted[BiteHz], plotted[Cab]}) {
-            if (f > maxFreq)
+        for (int i = 0; i < 3; ++i) {
+            const auto node = nodes[i];
+            const float hz = plotted[node.frequency];
+            if (hz > graphLimit())
                 continue;
-            const float x = at(f), cy = y(response.magnitude(f));
-            g.setColour(glass);
-            g.fillEllipse(x - 3.5f, cy - 3.5f, 7, 7);
-            g.setColour(t);
-            g.drawEllipse(x - 3.5f, cy - 3.5f, 7, 7, 1.8f);
+            const float x = graphX(hz), y = graphY(response.magnitude(hz));
+            const float radius = hotNode == i ? 6.f : 4.5f;
+            if (hotNode == i)
+                line(g, t.withAlpha(.5f), x, 280, 1, 73);
+            g.setColour(hotNode == i ? t : glass);
+            g.fillEllipse(x - radius, y - radius, 2 * radius, 2 * radius);
+            g.setColour(hotNode == i ? paper : t);
+            g.drawEllipse(x - radius, y - radius, 2 * radius, 2 * radius, 1.8f);
         }
-        if (probeX >= 0) {
-            const float freq = 20 * std::exp(span * (probeX - 136) / 680.f);
-            const float dB = response.magnitude(freq);
-            line(g, paper.withAlpha(.6f), float(probeX), 293, 1, 57);
-            g.setColour(paper);
-            g.fillEllipse(probeX - 3.5f, y(dB) - 3.5f, 7, 7);
-            text(g, String(roundToInt(freq)) + " Hz", {28, 317, 80, 18}, 15, t, true);
-            text(g, (dB > 0 ? String("+") : String()) + String(dB, 1) + " dB", {28, 337, 80, 18}, 15, paper,
-                 true);
+        if (hotNode >= 0 || probeX >= 0) {
+            const float hz = hotNode >= 0 ? plotted[nodes[hotNode].frequency]
+                                          : 20 * std::exp(graphSpan() * (probeX - 144) / 672.f);
+            const auto gainKey = hotNode >= 0 ? nodes[hotNode].gain : Count;
+            const float dB = gainKey == Count ? response.magnitude(hz) : plotted[gainKey];
+            if (hotNode < 0) {
+                line(g, paper.withAlpha(.6f), float(probeX), 280, 1, 73);
+                g.setColour(paper);
+                g.fillEllipse(probeX - 3.5f, graphY(dB) - 3.5f, 7, 7);
+            }
+            text(g, hotNode < 0 ? "EQ + Cab" : nodes[hotNode].name, {26, 288, 90, 22}, 17, paper, true);
+            text(g, String(roundToInt(hz)) + " Hz", {26, 314, 90, 22}, 16, t, true);
+            text(g, (dB > 0 ? String("+") : String()) + String(dB, 1) + " dB", {26, 338, 90, 22},
+                 15, paper, true);
+        } else {
+            text(g, "EQ + Cab", {26, 352, 90, 21}, 15, t, true);
+            for (int dB : {-12, 0, 12})
+                text(g, (dB > 0 ? String("+") : String()) + String(dB) + " dB",
+                     {27, 306 - 2 * dB, 77, 20}, 15, dB == 0 ? paper : muted, false,
+                     Justification::centredRight);
         }
     }
     void meters(Graphics &g) const {
@@ -409,13 +607,13 @@ struct Console final : Component, private Timer {
             g.setColour(edge);
             g.drawRoundedRectangle(x + .5f, y + .5f, w - 1.f, h - 1.f, 7, 1.f);
         };
-        surface(12, 76, 848, 568, Colour(0xff2e3235), Colour(0xff212427));
-        surface(864, 76, 156, 568, Colour(0xff25292b), Colour(0xff191c1e));
+        surface(12, 76, 848, 568, Colour(0xff292e31), Colour(0xff1a1e21));
+        surface(864, 76, 156, 568, Colour(0xff212629), Colour(0xff181b1e));
         for (int y : {128, 484, 524}) {
             line(g, Colour(0xff15191b), 24, float(y), 824);
             line(g, Colour(0xff3c4043), 24, float(y + 1), 824);
         }
-        if (g.clipRegionIntersects({24, 284, 824, 86}))
+        if (g.clipRegionIntersects({22, 272, 828, 108}))
             graph(g);
         for (int i = 0; i < 30; ++i)
             if (knobs[i].isVisible()) {
@@ -423,19 +621,22 @@ struct Console final : Component, private Timer {
                 text(g, String(spec[i].name), {bounds.getX(), bounds.getY() - 19, bounds.getWidth(), 21},
                      i < 6 ? 18 : 17, i < 6 ? paper : Colour(0xffcbd0d1), true);
             }
-        text(g, "Double-click to reset a dial", {480, 491, 350, 26}, 15, muted, false,
+        text(g, "Drag EQ points to shape the tone", {380, 491, 276, 26}, 15, muted, false,
              Justification::centredRight);
         if (g.clipRegionIntersects({864, 76, 156, 568}))
             meters(g);
         g.setColour(t);
+        if (!notice && hint.isEmpty() && !preset.isMouseOver() && proc.bypass->load() <= .5f)
+            g.setColour(side ? sea : flame);
         g.fillEllipse(26, 665, 7, 7);
         text(g,
              notice              ? message
              : hint.isNotEmpty() ? hint
-             : side              ? "Dirty   /   Parallel drive with clean lows"
-                                 : "Clean   /   Fingerstyle and studio tones",
+             : proc.bypass->load() > .5f ? String("Dry monitor is on")
+             : preset.isMouseOver() ? String("Scroll to step through presets, or click the name to browse.")
+                                 : (side ? "On Clean    /    " : "On Dirty    /    ") + alternate,
              {43, 653, 730, 31}, 16, notice ? t : paper, true, Justification::centredLeft);
-        text(g, String(graphRate / 1000, std::fmod(graphRate, 1000.f) == 0 ? 0 : 1) + " kHz    /    v1.1",
+        text(g, String(graphRate / 1000, std::fmod(graphRate, 1000.f) == 0 ? 0 : 1) + " kHz    /    v1.2",
              {790, 653, 212, 31}, 15, muted, true, Justification::centredRight);
     }
 };

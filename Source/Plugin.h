@@ -15,6 +15,23 @@ class Foundry final : public juce::AudioProcessor {
         bf::Values values() const noexcept;
     };
     Slot slot[2];
+    // One audio writer, one editor reader. A slow editor drops display data only.
+    struct Monitor {
+        std::atomic<bool> enabled{false};
+        juce::AbstractFifo fifo{16385};
+        juce::AudioBuffer<float> samples{1, fifo.getTotalSize()};
+        void push(const float *l, const float *r, int count) noexcept {
+            if (!enabled.load(std::memory_order_relaxed))
+                return;
+            auto region = fifo.write(count);
+            auto *dest = samples.getWritePointer(0);
+            int i = 0;
+            region.forEach([&](int pos) noexcept {
+                dest[pos] = r ? .5f * (l[i] + r[i]) : l[i];
+                ++i;
+            });
+        }
+    } monitor;
     std::atomic<float> meters[3]{};
     std::atomic<float> *channel, *source, *bypass;
     juce::String label(int) const;
