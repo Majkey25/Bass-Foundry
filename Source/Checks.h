@@ -88,7 +88,8 @@ inline void checkVoices() {
     std::cout << "All twelve voicing and motion controls changed the signal. Octave divider passed.\n";
 }
 
-inline void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::File out) {
+template <typename CheckHost>
+void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::File out, CheckHost checkHost) {
     using namespace juce;
     using namespace bf;
     auto require = [](bool ok, const char *why) {
@@ -121,6 +122,7 @@ inline void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::Fi
                     require(std::isfinite(a.getSample(c, j)) && std::abs(a.getSample(c, j)) <= .881f,
                             "invalid signal");
             require(a.getMagnitude(0, a.getNumSamples()) > .0001f, "silent factory preset");
+            checkHost(p, s, a);
             std::cout << s << " " << id << " " << patch.name << " peak "
                       << bf::db(a.getMagnitude(0, a.getNumSamples())) << " rms "
                       << bf::db(a.getRMSLevel(0, 0, a.getNumSamples())) << std::endl;
@@ -138,6 +140,12 @@ inline void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::Fi
     p.factory(1, 3);
     Foundry::set(*p.slot[0].params[Drive], 32);
     Foundry::set(*p.slot[1].params[Drive], 78);
+    // Saving only the defaults would hide dropped fields during patch recall.
+    for (int i = legacyCount; i < Count; ++i) {
+        const auto &d = spec[i];
+        Foundry::set(*p.slot[1].params[i], d.lo + (i - legacyCount + 7) * d.step);
+        require(std::abs(p.slot[1].values()[i] - d.normal) > d.step * .5f, "default in patch test");
+    }
     MemoryBlock state;
     p.getStateInformation(state);
     Foundry q;
@@ -159,7 +167,7 @@ inline void checkBank(const juce::AudioBuffer<float> &input, double sr, juce::Fi
     q.factory(1, 0);
     auto ok = q.recall(1, temp);
     require(temp.deleteFile(), "cleanup");
-    require(ok.wasOk() && p.slot[1].values() == q.slot[1].values(), "user preset");
+    require(ok.wasOk() && !q.isModified(1) && p.slot[1].values() == q.slot[1].values(), "user preset");
     Foundry legacy, migrated;
     for (int s : {0, 1}) {
         const auto &list = bank(s);

@@ -329,8 +329,27 @@ int main(int argc, char **argv) {
         std::cout << "All VST3 parameters restored." << std::endl;
         restored->releaseResources();
         instance->releaseResources();
-        if (argc == 4)
-            checkBank(in, sr, out);
+        if (argc == 4) {
+            // Use a fresh plug-in for each preset so no earlier tail or smoother
+            // can influence the comparison with the native processor.
+            checkBank(in, sr, out, [&](Foundry &native, int side, const AudioBuffer<float> &reference) {
+                auto host = load();
+                for (auto *param : host->getParameters()) {
+                    if (param->getName(80) == "Channel")
+                        param->setValueNotifyingHost(float(side));
+                    for (auto *control : native.slot[side].params)
+                        if (param->getName(80) == control->getName(80))
+                            param->setValueNotifyingHost(control->getValue());
+                }
+                auto audio = render(*host);
+                for (int ch = 0; ch < 2; ++ch) {
+                    audio.addFrom(ch, 0, reference, ch, 0, n, -1.f);
+                    check(audio.getMagnitude(ch, 0, n) < .000001f, "VST3 mismatch: " + native.label(side));
+                }
+                host->releaseResources();
+            });
+            std::cout << "VST3 matched the native processor on all factory presets." << std::endl;
+        }
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << std::endl;
