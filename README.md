@@ -6,7 +6,17 @@ Bass Foundry is a two-channel VST3 effect for electric bass. Keep a round finger
 
 Extract the Windows archive and copy the entire `Bass Foundry.vst3` folder into `%LOCALAPPDATA%\Programs\Common\VST3`. Scan that location in your DAW. The build is unsigned. Bass Foundry takes audio from a bass or a recorded track. For MIDI, put a bass instrument before it.
 
-![Bass Foundry on the Dirty channel with Flying Whales selected. The display shows the EQ and cabinet response between the main controls and the EQ dials.](docs/dirty.png)
+![Analog view with Cosmic Groove selected. Two amber input and output VU meters sit between a valve window and the peak and gain reduction indicators.](docs/clean.png)
+
+## Choose an appearance in 1.4
+
+Use the three buttons at the bottom right. The DAW session remembers the look and VU reference for each instance. Switching views keeps both channels and all sound settings intact.
+
+- **Analog** opens by default. Choose **EQ graph** to replace the illuminated meters with the interactive display. **VU meters** brings the needles back. The lower row switches between EQ and the five other control pages.
+- **Modern** keeps the EQ, spectrum, peak meters and three rows of knobs visible together.
+- **Simple** starts with six faders, input and output levels, gain reduction, circuit and source. **All controls** opens the full editor in the light theme. **Main only** returns to the faders.
+
+The two VU needles track average signal level. The input follows the selected source. The output averages the absolute levels of the two channels. For a steady sine wave, the needles reach about 99% of their final position in 300 ms. The default 0 VU reference is a sine peaking at −18 dBFS. Click the reference under the valves to choose −18, −14, −10 or −6 dBFS. A higher reference gives loud signals more room on the scale. The peak indicators still show fast transients in dBFS. The valves and circuit board are decorative.
 
 ## Dial in a sound
 
@@ -25,7 +35,7 @@ On **Voicing**, turn **Punch** down for softer attacks or up for more pick defin
 
 On **Motion**, **LFO rate** sets the speed of Phaser and Tremolo together. Turn up **Echo** on Effects, then set **Echo time** from 40 to 750 ms. At 120 BPM, try 375 ms for dotted eighths. **Room** adds stereo reflections, and **Decay** adjusts their length.
 
-![Bass Foundry on the Clean channel with Cosmic Groove, Valve, and the Dynamics controls selected.](docs/clean.png)
+![Modern view on the Dirty channel with Flying Whales, Grind and the Dynamics controls selected.](docs/dirty.png)
 
 ## Presets
 
@@ -33,7 +43,7 @@ Scroll over the preset name or use the arrows to step through the active channel
 
 The plug-in includes 17 Clean and 21 Dirty factory presets. **Cosmic Groove** emphasizes low mids for muted fingerstyle. **Gritty Bass** keeps a clean low band below 110 Hz and adds parallel drive above it. **Universal Bass** starts with gentle valve saturation for use with external effects. Try Bubble Funk for a resonant envelope filter, Dub Chamber for a low octave with repeats, or Square Pulse for rhythmic synth bass.
 
-Version 1.3 reads existing sessions and version 1 preset files. New preset files use version 2 to store the extra controls. Keep the original files if you also use an older version of the plug-in.
+Version 1.4 reads existing sessions and version 1 preset files. New preset files use version 2 to store the extra controls. Keep the original files if you also use an older version of the plug-in.
 
 The [Presets](Presets) folder adds six optional sounds. Copy its Clean and Dirty folders into `%APPDATA%\Majkey Lab\Bass Foundry\Presets` on Windows. Keep any settings you already saved there. Open the preset menu again to see the new entries under **My Presets**.
 

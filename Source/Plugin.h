@@ -33,6 +33,45 @@ class Foundry final : public juce::AudioProcessor {
         }
     } monitor;
     std::atomic<float> meters[3]{};
+    // Display only. Rectify the selected input and the actual output, then
+    // integrate at a fixed cadence independent of the host block length.
+    struct VolumeUnits {
+        static constexpr float reference = .12589254f; // -18 dBFS sine peak
+        static constexpr int stride = 32;
+        std::atomic<float> reading[2]{};
+        std::atomic<unsigned> generation{0};
+        void reset(double rate) noexcept {
+            step = 1.f - std::exp(float(-stride / (.045 * rate)));
+            pending = 0;
+            for (int i = 0; i < 2; ++i) {
+                sum[i] = stage[i] = position[i] = 0;
+                reading[i].store(0);
+            }
+            ++generation;
+        }
+        void sample(float in, float left, float right) noexcept {
+            sum[0] += std::abs(in);
+            sum[1] += .5f * (std::abs(left) + std::abs(right));
+            if (++pending != stride)
+                return;
+            pending = 0;
+            for (int i = 0; i < 2; ++i) {
+                // Mean absolute amplitude of a sine is 2/pi times its peak.
+                stage[i] += step * (sum[i] * (bf::pi / (2 * stride * reference)) - stage[i]);
+                position[i] += step * (stage[i] - position[i]);
+                sum[i] = 0;
+            }
+        }
+        void publish() noexcept {
+            for (int i = 0; i < 2; ++i)
+                reading[i].store(position[i], std::memory_order_relaxed);
+            generation.fetch_add(1, std::memory_order_release);
+        }
+
+      private:
+        float sum[2]{}, stage[2]{}, position[2]{}, step = 0;
+        int pending = 0;
+    } vu;
     std::atomic<float> *channel, *source, *bypass;
     juce::String label(int) const;
     int factoryIndex(int) const;

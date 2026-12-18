@@ -185,6 +185,7 @@ void Foundry::prepareToPlay(double sr, int) {
         sl.engine.init(float(sr));
     starting = true;
     ramp = 1.f / float(.010 * sr);
+    vu.reset(sr);
     for (auto &m : meters)
         m.store(0);
 }
@@ -216,11 +217,13 @@ void Foundry::processBlock(AudioBuffer<float> &b, MidiBuffer &) {
         l[i] = r ? left : .5f * (left + right);
         if (r)
             r[i] = right;
+        vu.sample(x, l[i], r ? right : l[i]);
         peaks[0] = std::max(peaks[0], std::abs(x));
         peaks[1] = std::max(peaks[1], std::max(std::abs(left), std::abs(right)));
         peaks[2] = std::max(peaks[2],
                             std::lerp(slot[0].engine.reduction, slot[1].engine.reduction, morph) * (1 - dry));
     }
+    vu.publish();
     monitor.push(l, r, n);
     for (int i = 0; i < 3; i++) {
         float prev = meters[i].load();

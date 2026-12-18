@@ -34,7 +34,38 @@ static void checkSpectrum() {
     check(!fft.update(tap), "stale spectrum after silent restart");
 }
 
-static void checkControls(Foundry &p, Component &console, int side) {
+static void checkVU() {
+    Foundry::VolumeUnits vu;
+    for (int sr : {44100, 48000, 96000, 192000}) {
+        vu.reset(sr);
+        for (int i = 0; i < sr; ++i) {
+            const auto v = vu.reference * std::sin(2 * bf::pi * 1000 * i / sr);
+            vu.sample(v, .5f * v, -.5f * v);
+            if (i == sr / 20 || i == sr * 3 / 10) {
+                vu.publish();
+                const auto value = vu.reading[0].load();
+                check(i == sr / 20 ? value > .25f && value < .4f : std::abs(value - .99f) < .01f,
+                      "VU rise time");
+            }
+        }
+        vu.publish();
+        check(std::abs(vu.reading[0].load() - 1) < .005f &&
+              std::abs(vu.reading[1].load() - .5f) < .005f, "VU reference");
+        for (int i = 0; i < sr / 2; ++i)
+            vu.sample(0, 0, 0);
+        vu.publish();
+        check(vu.reading[0].load() < .001f, "VU return to rest");
+    }
+    std::cout << "VU calibration, stereo rectification, rise and return passed." << std::endl;
+}
+static TextButton &control(Component &console, const String &name) {
+    for (auto *child : console.getChildren())
+        if (auto *b = dynamic_cast<TextButton *>(child); b && b->isVisible() && b->getButtonText() == name)
+            return *b;
+    throw std::runtime_error(("Missing button " + name).toStdString());
+}
+
+static void checkControls(Foundry &p, Component &console, int side, bool analog = false) {
     using namespace bf;
     auto *patch = console.findChildWithID("patch");
     check(patch != nullptr, "missing patch selector");
@@ -60,7 +91,11 @@ static void checkControls(Foundry &p, Component &console, int side) {
     const ToneResponse response(values, float(p.getSampleRate()));
     const auto span = std::log(std::min(20000., p.getSampleRate() * .49) / 20.);
     const auto hz = values[BodyHz];
-    Point<float> start{float(144 + 672 * std::log(hz / 20) / span), 316 - 2 * response.magnitude(hz)};
+    const auto pointFor = [&](float f, float db) {
+        Point<float> pt{float(144 + 672 * std::log(f / 20) / span), 316 - 2 * db};
+        return analog ? Point<float>{pt.x * .88f + 8, pt.y - 153} : pt;
+    };
+    const auto start = pointFor(hz, response.magnitude(hz));
     console.mouseDown(event(&console, start, start, ModifierKeys::rightButtonModifier));
     auto right = event(&console, start, start.translated(-12, 4), ModifierKeys::rightButtonModifier);
     console.mouseDrag(right);
@@ -85,8 +120,7 @@ static void checkControls(Foundry &p, Component &console, int side) {
     const auto moveNode = [&](Key key, float dx, float dy) {
         const auto v = p.slot[side].values();
         const ToneResponse plot(v, float(p.getSampleRate()));
-        Point<float> point{float(144 + 672 * std::log(v[key] / 20) / span),
-                           316 - 2 * plot.magnitude(v[key])};
+        const auto point = pointFor(v[key], plot.magnitude(v[key]));
         console.mouseDown(event(&console, point, point));
         auto move = event(&console, point, point.translated(dx, dy));
         console.mouseDrag(move);
@@ -106,6 +140,7 @@ static void checkControls(Foundry &p, Component &console, int side) {
 int main(int argc, char **argv) {
     try {
         ScopedJuceInitialiser_GUI gui;
+        checkVU();
         checkSpectrum();
         check(argc >= 4, "Bench <vst3> <stereo WAV or --tone> <output folder>");
         auto path = File::getCurrentWorkingDirectory().getChildFile(argv[1]);
@@ -238,6 +273,80 @@ int main(int argc, char **argv) {
             snapshot("-large", 1548);
             auto *console = native->getChildComponent(0);
             check(console != nullptr, "no control panel");
+            auto choose = [&](const String &name) { control(*console, name).onClick(); };
+            const auto bank0 = original.slot[0].values(), bank1 = original.slot[1].values();
+            auto feedDisplay = [&] {
+                check(original.monitor.enabled.load(), "visible graph has no spectrum");
+                original.monitor.push(preview.getReadPointer(0), preview.getReadPointer(1), n);
+                dynamic_cast<Timer &>(*console).timerCallback();
+            };
+            auto sliders = [&](int expected, bool linear) {
+                int count = 0;
+                for (auto *child : console->getChildren()) {
+                    if (auto *k = dynamic_cast<Slider *>(child); k && k->isVisible()) {
+                        ++count;
+                        check((k->getSliderStyle() == Slider::LinearVertical) == linear, "slider type");
+                        check(console->getLocalBounds().contains(k->getBounds()), "slider bounds");
+                    }
+                }
+                check(count == expected, "visible control count");
+            };
+            check(control(*console, "Analog").getToggleState(), "missing default appearance");
+            sliders(12, false);
+            check(!original.monitor.enabled.load(), "hidden graph is still running");
+            original.state.state.setProperty("vuReference", -10, nullptr);
+            dynamic_cast<Timer &>(*console).timerCallback();
+            check(control(*console, "0 VU   =   -10 dBFS").isVisible(), "meter reference");
+            choose("Voicing");
+            sliders(12, false);
+            choose("EQ");
+            choose("EQ graph");
+            feedDisplay();
+            snapshot("-graph", 1032);
+            choose("VU meters");
+            choose("Simple");
+            sliders(6, true);
+            check(!original.monitor.enabled.load(), "compact view kept spectrum running");
+            snapshot("-simple", 1032);
+            snapshot("-simple-compact", 774);
+            int faders = 0;
+            for (auto *child : console->getChildren()) {
+                if (auto *f = dynamic_cast<Slider *>(child); f && f->isVisible()) {
+                    const int key = faders++;
+                    check(f->getName() == bf::spec[key].name, "fader label");
+                    const auto previous = f->getValue();
+                    f->setValue(bf::spec[key].hi, sendNotificationSync);
+                    check(std::abs(original.slot[s].values()[key] - bf::spec[key].hi) < .001f,
+                          "fader wrote to wrong control");
+                    f->setValue(previous, sendNotificationSync);
+                }
+            }
+            choose("All controls");
+            sliders(18, false);
+            feedDisplay();
+            snapshot("-expanded", 1032);
+            choose("Main only");
+            MemoryBlock savedLook;
+            original.getStateInformation(savedLook);
+            choose("Modern");
+            sliders(18, false);
+            feedDisplay();
+            snapshot("-modern", 1032);
+            snapshot("-modern-compact", 774);
+            original.state.state.removeProperty("vuReference", nullptr);
+            original.setStateInformation(savedLook.getData(), int(savedLook.getSize()));
+            dynamic_cast<Timer &>(*console).timerCallback();
+            check(control(*console, "Simple").getToggleState(), "appearance state recall");
+            choose("Analog");
+            check(control(*console, "0 VU   =   -10 dBFS").isVisible(), "meter reference recall");
+            original.state.state.setProperty("vuReference", -98, nullptr);
+            dynamic_cast<Timer &>(*console).timerCallback();
+            check(control(*console, "0 VU   =   -18 dBFS").isVisible(), "invalid meter reference");
+            choose("Modern");
+            for (int c : {0, 1})
+                for (int j = 0; j < bf::Count; ++j)
+                    check(std::abs(original.slot[c].values()[j] - (c ? bank1 : bank0)[j]) <
+                          bf::spec[j].step * .01f, "appearance changed sound");
             for (const auto &tab : {"Effects", "Advanced", "Voicing", "Motion", "Dynamics"}) {
                 TextButton *option = nullptr;
                 for (auto *child : console->getChildren())
@@ -273,7 +382,12 @@ int main(int argc, char **argv) {
             original.prepareToPlay(sr, 128);
             native = openEditor(original);
             snapshot("-idle", 1032);
+            check(control(*native->getChildComponent(0), "Modern").getToggleState(), "appearance on reopen");
             checkControls(original, *native->getChildComponent(0), s);
+            control(*native->getChildComponent(0), "Analog").onClick();
+            control(*native->getChildComponent(0), "EQ graph").onClick();
+            checkControls(original, *native->getChildComponent(0), s, true);
+            control(*native->getChildComponent(0), "Modern").onClick();
             native.reset();
             check(!original.monitor.enabled.load(), "editor left monitor running");
             const auto longName = String::repeatedString("W", 58);

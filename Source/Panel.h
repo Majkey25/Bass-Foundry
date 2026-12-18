@@ -5,6 +5,7 @@
 namespace panel {
 using namespace juce;
 using namespace bf;
+enum class Look { analog, modern, simple };
 const Colour ink(0xff111315), glass(0xff0c0f11), paper(0xfff3f2ea), muted(0xffadb4b7), edge(0xff404447),
     sea(0xff77e6ce), flame(0xffffaa67);
 
@@ -69,6 +70,25 @@ inline Image dialFace(bool alloy) {
 
 struct Skin final : LookAndFeel_V4 {
     Colour tint = sea;
+    Look look = Look::analog;
+    bool analog() const { return look == Look::analog; }
+    bool simple() const { return look == Look::simple; }
+    Colour primary() const { return simple() ? Colour(0xff171e27) : paper; }
+    Colour subtle() const { return simple() ? Colour(0xff515e6b) : analog() ? Colour(0xffcabfa9) : muted; }
+    Colour channelColour(bool dirty) const {
+        if (analog())
+            return Colour(dirty ? 0xffff8854 : 0xffffc36f);
+        if (simple())
+            return Colour(dirty ? 0xffb34517 : 0xff245bcc);
+        return dirty ? flame : Colour(0xff58e3dd);
+    }
+    void setLook(Look current, bool dirty) {
+        look = current;
+        tint = channelColour(dirty);
+        setColour(Label::textColourId, primary());
+        setColour(Slider::textBoxTextColourId, primary());
+        setColour(TextEditor::focusedOutlineColourId, simple() ? Colour(0xff83aaff) : tint);
+    }
     String bankTitle;
     int bankSide = -1, bankIndex = -1;
     Image alloy = dialFace(true), carbon = dialFace(false);
@@ -87,16 +107,28 @@ struct Skin final : LookAndFeel_V4 {
         setColour(TooltipWindow::textColourId, paper);
         setColour(TooltipWindow::outlineColourId, edge);
     }
-    Font getLabelFont(Label &) override { return face(17, true); }
+    Font getLabelFont(Label &label) override {
+        const auto *knob = label.findParentComponentOfClass<Slider>();
+        return face(knob && knob->getSliderStyle() == Slider::LinearVertical ? 26.f : 17.f, true);
+    }
     Font getPopupMenuFont() override { return face(17); }
     void drawButtonBackground(Graphics &g, Button &b, const Colour &, bool over, bool down) override {
         const auto id = b.getComponentID();
         const auto r = b.getLocalBounds().toFloat().reduced(.6f);
         const bool on = b.getToggleState();
         const bool focus = b.hasKeyboardFocus(false);
-        if (id == "tab" || id == "spectrum") {
+        if (id == "look") {
+            g.setColour(on ? tint : over ? subtle().withAlpha(.15f) : Colours::transparentBlack);
+            g.fillRoundedRectangle(r, 4);
+            if (focus) {
+                g.setColour(primary());
+                g.drawRoundedRectangle(r, 4, 1);
+            }
+            return;
+        }
+        if (id == "tab" || id == "spectrum" || id == "reference") {
             if (id == "tab" && (on || over))
-                line(g, on ? tint : muted, 8, r.getBottom() - 2, r.getWidth() - 16, 2);
+                line(g, on ? tint : subtle(), 8, r.getBottom() - 2, r.getWidth() - 16, 2);
             if (focus) {
                 g.setColour(muted);
                 g.drawRoundedRectangle(r, 4, 1);
@@ -104,10 +136,32 @@ struct Skin final : LookAndFeel_V4 {
             return;
         }
         const bool lit = on && (id == "channel" || id == "dry");
+        if (simple()) {
+            g.setColour(on ? tint : Colour(over || down ? 0xffe6ebf0 : 0xffffffff));
+            g.fillRoundedRectangle(r, 6);
+            g.setColour(focus || over ? primary() : on ? tint : Colour(0xffcbd1d9));
+            g.drawRoundedRectangle(r, 6, 1);
+            return;
+        }
+        if (analog()) {
+            const bool inset = id == "patch" || id == "src";
+            g.setColour(Colour(0xff090909));
+            g.fillRoundedRectangle(r, 5);
+            if (!inset) {
+                const auto a = lit ? tint.brighter(.22f) : Colour(on ? 0xff292722 : 0xff5b5954);
+                const auto btm = lit ? tint.darker(.24f) : Colour(on ? 0xff151515 : 0xff2b2a28);
+                g.setGradientFill(ColourGradient(down ? btm : a, 0, 1, down ? a : btm, 0, r.getBottom(), false));
+                g.fillRoundedRectangle(r.reduced(1.4f, 2), 3);
+                line(g, Colour(on ? 0x33928a7f : 0x538e8b81), 4, 3, r.getWidth() - 7);
+            }
+            g.setColour(focus ? paper : over ? tint : on ? tint.withAlpha(.6f) : Colour(0xff56544d));
+            g.drawRoundedRectangle(r, 5, 1);
+            return;
+        }
         Colour fill = lit             ? tint
                       : id == "patch" ? glass
                       : on            ? ink.interpolatedWith(tint, .11f)
-                                      : Colour(0xff282c2f);
+                                      : Colour(0xff232d38);
         g.setColour(down ? fill.darker(.16f) : over ? fill.brighter(.11f) : fill);
         g.fillRoundedRectangle(r, 5);
         g.setColour(focus ? paper : on ? tint.withAlpha(.8f) : over ? muted : edge);
@@ -119,13 +173,23 @@ struct Skin final : LookAndFeel_V4 {
         const auto r = b.getLocalBounds();
         const auto on = b.getToggleState();
         const float cx = r.getWidth() * .5f, cy = r.getHeight() * .5f;
-        if (id == "patch" || id == "src") {
+        const Colour foreground = on ? (simple() ? Colours::white : ink) : primary();
+        if (id == "reference") {
+            text(g, name, r, 15, b.isMouseOver() ? tint : subtle(), true);
+            Path arrow;
+            arrow.startNewSubPath(cx + 58, cy - 2);
+            arrow.lineTo(cx + 62, cy + 2);
+            arrow.lineTo(cx + 66, cy - 2);
+            stroke(g, arrow, tint, 1.3f);
+        } else if (id == "look") {
+            text(g, name, r, 16, on ? foreground : primary(), true);
+        } else if (id == "patch" || id == "src" || id == "modelMenu") {
             const auto body = r.withTrimmedLeft(14).withTrimmedRight(30);
             if (id == "patch") {
                 text(g, bankTitle, body.withY(3).withHeight(17), 14, tint, true, Justification::centredLeft);
-                text(g, name, body.withY(18).withHeight(26), 20, paper, true, Justification::centredLeft);
+                text(g, name, body.withY(18).withHeight(26), 20, primary(), true, Justification::centredLeft);
             } else {
-                text(g, name, body, 16, paper, true, Justification::centredLeft);
+                text(g, name, body, 16, primary(), true, Justification::centredLeft);
             }
             float x = r.getRight() - 17.f;
             Path p;
@@ -140,8 +204,18 @@ struct Skin final : LookAndFeel_V4 {
             p.startNewSubPath(cx - 2 * d, cy - 5);
             p.lineTo(cx + 3 * d, cy);
             p.lineTo(cx - 2 * d, cy + 5);
-            stroke(g, p, paper, 1.8f);
+            stroke(g, p, primary(), 1.8f);
         } else if (id == "circuit") {
+            if (analog()) {
+                g.setColour(Colour(0xff11100d));
+                g.fillEllipse(12, cy - 4.5f, 9, 9);
+                if (on) {
+                    g.setGradientFill(ColourGradient(tint, 16.5f, cy, tint.withAlpha(0.f), 16.5f, cy+11, true));
+                    g.fillEllipse(5.5f, cy-11, 22, 22);
+                }
+                g.setColour(on ? Colour(0xffffe4ad) : Colour(0xff3d3024));
+                g.fillEllipse(14, cy - 2.5f, 5, 5);
+            }
             Path symbol;
             for (int i = 0; i < 6; ++i)
                 if (name == circuits[i]) {
@@ -158,17 +232,18 @@ struct Skin final : LookAndFeel_V4 {
                             symbol.lineTo(x, y);
                     }
                 }
-            stroke(g, symbol, on ? tint : muted);
-            text(g, name, r.withTrimmedLeft(33), 17, on ? tint : paper, true);
+            const auto c = on ? (simple() ? Colours::white : tint) : primary();
+            stroke(g, symbol, on ? c : subtle());
+            text(g, name, r.withTrimmedLeft(33), 17, c, true);
         } else if (id == "spectrum") {
-            const auto c = on ? tint : muted;
+            const auto c = on ? tint : subtle();
             for (int i = 0; i < 6; ++i) {
                 const float h = std::array<float, 6>{6, 13, 16, 8, 11, 5}[i];
                 line(g, c, 12.f + 4 * i, cy + 8 - h, 2.5f, h);
             }
             text(g, name, r.withTrimmedLeft(35), 16, c, true);
         } else if (id == "dry") {
-            const Colour col = on ? ink : paper;
+            const Colour col = foreground;
             Path ring;
             ring.addCentredArc(cx - 17, cy + 1, 6, 6, 0, .65f, 2 * bf::pi - .65f, true);
             ring.startNewSubPath(cx - 17, cy - 7);
@@ -183,14 +258,30 @@ struct Skin final : LookAndFeel_V4 {
             p.lineTo(20, cy + 3);
             p.lineTo(14, cy + 7);
             p.closeSubPath();
-            stroke(g, p, muted);
-            text(g, name, r.withTrimmedLeft(21), 16, paper, true);
+            stroke(g, p, subtle());
+            text(g, name, r.withTrimmedLeft(21), 16, primary(), true);
         } else {
             const bool tab = id == "tab";
-            text(g, name, r, tab ? 17 : 18, tab ? (on ? tint : muted) : (on ? ink : paper), true);
+            text(g, name, r, tab ? 17 : 18, tab ? (on ? tint : subtle()) : foreground, true);
         }
     }
 
+    void drawLinearSlider(Graphics &g, int x, int y, int w, int h, float pos, float, float,
+                          Slider::SliderStyle, Slider &slider) override {
+        const float cx = x + w * .5f;
+        const float base = slider.getMinimum() < 0 && slider.getMaximum() > 0
+                               ? float(y + h * (1 - slider.valueToProportionOfLength(0)))
+                               : float(y + h);
+        g.setColour(Colour(0xffdce0e5));
+        g.fillRoundedRectangle(cx - 3, float(y), 6, float(h), 3);
+        g.setColour(tint);
+        g.fillRoundedRectangle(cx - 3, std::min(pos, base), 6, std::abs(pos - base), 3);
+        if (base < y + h)
+            line(g, subtle(), cx - 10, base, 20, 1);
+        g.setColour(slider.isMouseOverOrDragging() || slider.hasKeyboardFocus(true) ? tint : primary());
+        g.fillRoundedRectangle(cx - 21, pos - 10, 42, 20, 5);
+        line(g, Colours::white, cx - 13, pos - 1, 26, 2);
+    }
     void drawRotarySlider(Graphics &g, int x, int y, int w, int h, float pos, float lo, float hi,
                           Slider &slider) override {
         const bool main = slider.getComponentID() == "main";
@@ -206,6 +297,26 @@ struct Skin final : LookAndFeel_V4 {
             stroke(g, p, c, width);
         };
         const float rim = outer - (main ? 7.f : 5.f), radius = rim - 4;
+        if (!analog()) {
+            const float size = main ? 4.5f : 3.3f;
+            if (!simple()) {
+                g.setGradientFill(ColourGradient(Colour(0xff333c46), cx, cy - rim,
+                                                 Colour(0xff10151c), cx, cy + rim, false));
+                g.fillEllipse(cx - radius, cy - radius, 2 * radius, 2 * radius);
+                g.setColour(Colour(0xff404954));
+                g.drawEllipse(cx - radius, cy - radius, 2 * radius, 2 * radius, 1);
+            }
+            arc(lo, hi, rim, Colour(simple() ? 0xffd9dfe5 : 0xff39434c), size);
+            if (std::abs(zero - angle) > .001f)
+                arc(std::min(zero, angle), std::max(zero, angle), rim, tint, size);
+            const float dx = std::sin(angle), dy = -std::cos(angle);
+            g.setColour(primary());
+            g.drawLine(cx + radius * .4f * dx, cy + radius * .4f * dy,
+                       cx + radius * .9f * dx, cy + radius * .9f * dy, main ? 3.5f : 2.7f);
+            if (active)
+                arc(lo, hi, outer - 1, tint, 1);
+            return;
+        }
         const int steps = main ? 32 : 16;
         for (int i = 0; i <= steps; ++i) {
             const float a = lo + (hi - lo) * i / steps, dx = std::sin(a), dy = -std::cos(a);
