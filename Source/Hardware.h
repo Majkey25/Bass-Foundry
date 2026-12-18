@@ -259,11 +259,15 @@ inline void window(Graphics &g) {
 }
 inline Image makeRack() {
     Image art(Image::RGB, 2064, 2 * height, true);
-    Graphics g(art);
-    g.addTransform(AffineTransform::translation(0, -top).scaled(2));
-    metal(g, {0, top, 1032, height}, 0xff424342, 0xff232423);
-    line(g, Colour(0xff6a6860), 0, top, 1032);
-    line(g, Colour(0xff121211), 0, top + height - 2, 1032, 2);
+    const auto transform = AffineTransform::translation(0, -top).scaled(2);
+    // Direct2D requires exclusive access for each drawing or pixel operation.
+    {
+        Graphics g(art);
+        g.addTransform(transform);
+        metal(g, {0, top, 1032, height}, 0xff424342, 0xff232423);
+        line(g, Colour(0xff6a6860), 0, top, 1032);
+        line(g, Colour(0xff121211), 0, top + height - 2, 1032, 2);
+    }
     // Powder-coat grain is deterministic and independent of audio.
     {
         Image::BitmapData map(art, Image::BitmapData::readWrite);
@@ -278,12 +282,16 @@ inline Image makeRack() {
             }
         }
     }
-    for (int i : {0, 1}) {
-        gauge(g, i);
-        screw(g, i ? 1013.f : 19.f, 91, 6.7f, i ? 1.12f : -.6f);
-        screw(g, i ? 1013.f : 19.f, 276, 6.7f, i ? -.87f : .45f);
+    {
+        Graphics g(art);
+        g.addTransform(transform);
+        for (int i : {0, 1}) {
+            gauge(g, i);
+            screw(g, i ? 1013.f : 19.f, 91, 6.7f, i ? 1.12f : -.6f);
+            screw(g, i ? 1013.f : 19.f, 276, 6.7f, i ? -.87f : .45f);
+        }
+        window(g);
     }
-    window(g);
     return art;
 }
 inline Image makeSteel() {

@@ -184,7 +184,7 @@ struct Console final : Component, Timer {
             // A host may automate Channel while a knob still owns a parameter gesture.
             k.onDragStart = [this] { ++activeDrags; };
             k.onDragEnd = [this] { --activeDrags; };
-            k.setMouseDragSensitivity(195);
+            k.setSliderSnapsToMousePosition(false);
             k.setScrollWheelEnabled(true);
         }
         arrange();
@@ -225,8 +225,6 @@ struct Console final : Component, Timer {
         const bool analog = skin.analog(), small = compact();
         if (analog && !rack)
             rack.emplace();
-        if (!analog)
-            rack.reset();
         for (int i = 0; i < 3; ++i)
             looks[i].setToggleState(int(skin.look) == i, dontSendNotification);
         for (int i = 0; i < 6; ++i) {
@@ -262,13 +260,18 @@ struct Console final : Component, Timer {
             const bool fader = small && main;
             k.setSliderStyle(fader ? Slider::LinearVertical : Slider::RotaryHorizontalVerticalDrag);
             k.setTextBoxStyle(Slider::TextBoxBelow, false, fader ? 135 : 110, fader ? 40 : 22);
-            if (fader)
+            if (fader) {
                 k.setBounds(47 + 161 * i, 211, 135, 288);
-            else if (analog)
+                // A relative drag follows the handle without jumping to a click on the track.
+                const auto travel = k.getPositionOfValue(k.getMinimum()) - k.getPositionOfValue(k.getMaximum());
+                k.setMouseDragSensitivity(std::max(1, roundToInt(travel)));
+            } else if (analog)
                 k.setBounds(51 + 159 * (i % 6), main ? 361 : 529, 134, main ? 107 : 109);
             else
                 k.setBounds(27 + 138 * (i % 6), main ? 152 : i < 12 ? 400 : 548, 128,
                             main ? 118 : i < 12 ? 84 : 90);
+            if (!fader)
+                k.setMouseDragSensitivity(195);
         }
         show(page);
         repaint();

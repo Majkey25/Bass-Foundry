@@ -347,6 +347,19 @@ int main(int argc, char **argv) {
                     const int key = faders++;
                     check(f->getName() == bf::spec[key].name, "fader label");
                     const auto previous = f->getValue();
+                    const Point<float> start{67, 45};
+                    const auto now = Time::getCurrentTime();
+                    MouseEvent press(Desktop::getInstance().getMainMouseSource(), start,
+                                     ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0,
+                                     f, f, now, start, now, 1, false);
+                    f->mouseDown(press);
+                    check(f->getValue() == previous, "fader jumped on mouse down");
+                    const float dy = previous > (f->getMaximum() + f->getMinimum()) * .5 ? 18.f : -18.f;
+                    const auto drag = press.withNewPosition(start.translated(0, dy));
+                    f->mouseDrag(drag);
+                    f->mouseUp(drag);
+                    const auto travel = f->getPositionOfValue(f->getValue()) - f->getPositionOfValue(previous);
+                    check(std::abs(travel - dy) < 2.f, "fader drag did not track the pointer");
                     f->setValue(bf::spec[key].hi, sendNotificationSync);
                     check(std::abs(original.slot[s].values()[key] - bf::spec[key].hi) < .001f,
                           "fader wrote to wrong control");
