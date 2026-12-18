@@ -36,6 +36,7 @@ struct Console final : Component, Timer {
     bool detailed = false, graphOpen = false;
     int page = -1;
     unsigned generation = 0;
+    static constexpr int displayHz = 30;
     int idle = 0;
     float hands[2]{};
     int referenceDb = -18;
@@ -188,7 +189,7 @@ struct Console final : Component, Timer {
         }
         arrange();
         timerCallback();
-        startTimerHz(30);
+        startTimerHz(displayHz);
     }
     ~Console() override {
         stopTimer();
@@ -495,12 +496,15 @@ struct Console final : Component, Timer {
         if (graphVisible() && analyse.getToggleState() && spectrum.update(proc.monitor))
             repaintGraph();
         const unsigned block = proc.vu.generation.load(std::memory_order_acquire);
-        idle = block != generation ? 0 : std::min(idle + 1, 8);
+        // Hosts that suspend processing at stop send no more silence blocks.
+        // Allow a whole host buffer and scheduling margin before releasing the needles.
+        const auto staleAfter = std::max(5, 2 + int(std::ceil(double(displayHz) * proc.getBlockSize() / graphRate)));
+        idle = block != generation ? 0 : std::min(idle + 1, staleAfter);
         generation = block;
         for (int i = 0; i < 2; ++i) {
             const float last = hands[i];
             hands[i] = idle == 0 ? proc.vu.reading[i].load(std::memory_order_relaxed)
-                                 : idle < 5 ? last : last * .64f;
+                                 : idle < staleAfter ? last : last * .64f;
             if (hands[i] < .0005f)
                 hands[i] = 0;
             if (skin.analog() && !graphOpen && hands[i] != last)

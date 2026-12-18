@@ -227,6 +227,38 @@ int main(int argc, char **argv) {
             check(ui != nullptr, "missing editor");
             return ui;
         };
+        // A 44.1 kHz host can leave nearly six display ticks between 8192-sample blocks.
+        {
+            Foundry slowHost;
+            slowHost.setPlayConfigDetails(2, 2, 44100, 8192);
+            slowHost.prepareToPlay(44100, 8192);
+            auto view = openEditor(slowHost);
+            auto &timer = dynamic_cast<Timer &>(*view->getChildComponent(0));
+            const auto gauge = [&] { return view->createComponentSnapshot({307, 116, 176, 128}); };
+            const auto atRest = gauge();
+            AudioBuffer<float> signal(2, 8192);
+            signal.clear();
+            for (int i = 0; i < 8192; ++i)
+                signal.setSample(0, i, .10f * std::sin(i * .15f));
+            MidiBuffer midi;
+            slowHost.processBlock(signal, midi);
+            timer.timerCallback();
+            const auto inMotion = gauge();
+            const auto different = [](const Image &a, const Image &b) {
+                for (int y = 0; y < a.getHeight(); ++y)
+                    for (int x = 0; x < a.getWidth(); ++x)
+                        if (a.getPixelAt(x, y) != b.getPixelAt(x, y))
+                            return true;
+                return false;
+            };
+            check(different(atRest, inMotion), "stationary VU needle");
+            for (int tick = 0; tick < 6; ++tick)
+                timer.timerCallback();
+            check(!different(inMotion, gauge()), "VU needle dropped between large blocks");
+            for (int tick = 0; tick < 30; ++tick)
+                timer.timerCallback();
+            check(!different(atRest, gauge()), "VU needle stuck after transport stop");
+        }
         std::cout << params.size() << " parameters. Delay " << instance->getLatencySamples() << std::endl;
         for (int s = 0; s < 2; s++) {
             String prefix = s ? "dirty" : "clean";
