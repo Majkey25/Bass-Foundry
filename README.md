@@ -79,6 +79,10 @@ The appearance picker uses the three PNG files under `docs`. After changing a la
 
 Bench hosts the VST3, checks state recall and renders a synthetic stereo input. It tests the factory presets, input isolation, channel switching, output guard, sample rates, EQ response and spectral levels. It tests the appearance picker, fader gestures, VU calibration and meter timing. It also simulates scrolling and dragging EQ points during channel automation. It writes audio, state files and editor snapshots to the output folder. Use a disposable folder because repeated runs replace those files. The preset test creates and removes a uniquely named temporary patch in the user library.
 
+## Contributing
+
+Anyone can contribute. See [Contributing](CONTRIBUTING.md) for the fork-and-PR process and how to check your change.
+
 ## License
 
 The original Bass Foundry source, documentation and presets are available under the [MIT License](LICENSE). The Windows binary includes [JUCE 9.0.3](https://github.com/juce-framework/JUCE/blob/9.0.3/LICENSE.md) and is distributed under the [GNU AGPLv3](https://www.gnu.org/licenses/agpl-3.0.html). The release includes the license and a separate corresponding source archive with JUCE and the build files.
