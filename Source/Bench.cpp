@@ -9,6 +9,15 @@ static void check(bool ok, const String &msg) {
     if (!ok)
         throw std::runtime_error(msg.toStdString());
 }
+static bool different(const Image &a, const Image &b) {
+    if (a.getBounds() != b.getBounds())
+        return true;
+    for (int y = 0; y < a.getHeight(); ++y)
+        for (int x = 0; x < a.getWidth(); ++x)
+            if (a.getPixelAt(x, y) != b.getPixelAt(x, y))
+                return true;
+    return false;
+}
 static void checkSpectrum() {
     Foundry::Monitor tap;
     panel::Spectrum fft;
@@ -132,7 +141,12 @@ static void checkControls(Foundry &p, Component &console, int side, bool analog 
     Foundry::set(*p.state.getParameter("channel"), float(side));
     tick();
     const auto changed = p.slot[side].values();
-    check(changed[BodyHz] > hz && std::abs(changed[Body] - values[Body] - 4) < .11f
+    // Both gains are on a 0.1 dB grid. Convert display pixels to gain before rounding.
+    const auto gainDelta = [analog](float pixels) {
+        return std::round(pixels * 5.f / (analog ? 1.f : 1.64f)) * .1f;
+    };
+    check(changed[BodyHz] > hz &&
+              std::abs(changed[Body] - values[Body] - gainDelta(analog ? 8.f : 13.f)) < .01f
               && other == p.slot[1 - side].values(), "EQ drag and channel automation");
     patch->mouseWheelMove(wheel, {0, -.2f, false, false, false});
     check(changed == p.slot[side].values(), "wheel replaced unsaved changes");
@@ -147,7 +161,9 @@ static void checkControls(Foundry &p, Component &console, int side, bool analog 
     };
     moveNode(BiteHz, -10, analog ? 4.f : 7.f);
     const auto bite = p.slot[side].values();
-    check(bite[BiteHz] < changed[BiteHz] && std::abs(bite[Bite] - changed[Bite] + 2) < .16f, "Bite drag");
+    check(bite[BiteHz] < changed[BiteHz] &&
+              std::abs(bite[Bite] - changed[Bite] + gainDelta(analog ? 4.f : 7.f)) < .01f,
+          "Bite drag");
     moveNode(Cab, 0, 18);
     check(p.slot[side].values() == bite, "vertical Cab drag");
     moveNode(Cab, 500, 0);
@@ -263,13 +279,6 @@ int main(int argc, char **argv) {
             slowHost.processBlock(signal, midi);
             timer.timerCallback();
             const auto inMotion = gauge();
-            const auto different = [](const Image &a, const Image &b) {
-                for (int y = 0; y < a.getHeight(); ++y)
-                    for (int x = 0; x < a.getWidth(); ++x)
-                        if (a.getPixelAt(x, y) != b.getPixelAt(x, y))
-                            return true;
-                return false;
-            };
             check(different(atRest, inMotion), "stationary VU needle");
             for (int tick = 0; tick < 6; ++tick)
                 timer.timerCallback();
@@ -368,6 +377,23 @@ int main(int argc, char **argv) {
             check(console->isEnabled() && !dialog.isVisible(), "click outside appearance");
             original.getStateInformation(dismissed);
             check(dismissed == oldState, "closing appearance changed state");
+            const auto checkNotice = [&](const String &suffix) {
+                native->setSize(1032, 690);
+                const auto strip = [&] { return native->createComponentSnapshot({210, 56, 500, 14}); };
+                const auto footer = [&] { return native->createComponentSnapshot({100, 643, 805, 43}); };
+                const auto controls = footer(), clear = strip();
+                choose("Save as");
+                snapshot(suffix, 1032);
+                check(!different(controls, footer()), "save prompt covered controls or meters");
+                check(different(clear, strip()), "missing preset name prompt");
+                check(!control(*console, "Appearance").isEnabled(), "picker allowed during save");
+                for (auto *child : console->getChildren())
+                    if (auto *input = dynamic_cast<TextEditor *>(child); input && input->isVisible())
+                        input->onEscapeKey();
+                check(!different(clear, strip()) && control(*console, "Appearance").isEnabled(),
+                      "cancel left a stale save prompt");
+            };
+            checkNotice("-analog-save");
             sliders(12, false);
             check(!original.monitor.enabled.load(), "hidden graph is still running");
             original.state.state.setProperty("vuReference", -10, nullptr);
@@ -414,6 +440,7 @@ int main(int argc, char **argv) {
             sliders(12, false);
             feedDisplay();
             snapshot("-expanded", 1032);
+            checkNotice("-expanded-save");
             choose("Main only");
             MemoryBlock savedLook;
             original.getStateInformation(savedLook);
@@ -421,6 +448,7 @@ int main(int argc, char **argv) {
             sliders(12, false);
             feedDisplay();
             snapshot("-modern", 1032);
+            checkNotice("-modern-save");
             snapshot("-modern-compact", 774);
             original.state.state.removeProperty("vuReference", nullptr);
             original.setStateInformation(savedLook.getData(), int(savedLook.getSize()));

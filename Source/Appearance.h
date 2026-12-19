@@ -62,9 +62,13 @@ struct Appearance final : Component {
     void open(Look look) {
         if (choices[0].preview.isNull()) {
             using namespace FoundryViews;
-            choices[0].preview = ImageCache::getFromMemory(clean_png, clean_pngSize);
-            choices[1].preview = ImageCache::getFromMemory(dirty_png, dirty_pngSize);
-            choices[2].preview = ImageCache::getFromMemory(simple_png, simple_pngSize);
+            // Keep enough detail for a 150% editor without scaling a full capture on every hover.
+            const auto preview = [](const char *bytes, int size) {
+                return ImageCache::getFromMemory(bytes, size).rescaled(516, 345, Graphics::highResamplingQuality);
+            };
+            choices[0].preview = preview(clean_png, clean_pngSize);
+            choices[1].preview = preview(dirty_png, dirty_pngSize);
+            choices[2].preview = preview(simple_png, simple_pngSize);
         }
         mark(look);
         setVisible(true);

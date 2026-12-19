@@ -26,7 +26,7 @@ The two VU needles track average signal level. The input follows the selected so
 2. Select **Clean** or **Dirty** and click the preset name. Clean starts with Cosmic Groove. Dirty starts with Flying Whales. Both channels offer the same six circuits and 42 knobs.
 3. Set **Split** under Dynamics to choose where the upper preamp starts. Adjust **Low mix** for weight, **Drive** for saturation and **Blend** for the balance of clean and driven highs. Leave **Low drive** at zero to keep the bottom clean.
 4. Drag **Body** or **Bite** in the graph to change frequency and gain together. Drag **Cab cut** horizontally. Hover over the curve to read the combined EQ and cabinet gain. Hover over a Body or Bite handle to see that band's setting.
-5. Toggle **Output spectrum** to show the mono sum of the processed output behind the curve. The bars run from −72 to 0 dBFS. The scale on the left applies to the EQ curve, which includes the Air blend and excludes dynamics, distortion and time effects.
+5. Toggle **Output spectrum** to show the mono sum of the processed output behind the curve. The shaded spectrum spans −72 to 0 dBFS. The scale on the left applies to the EQ curve, which includes the Air blend and excludes dynamics, distortion and time effects.
 6. Click a value to type it, or double-click a knob to reset that control. An asterisk marks a changed preset. **Save as** stores the current channel under a new name. The DAW session stores both channels.
 
 Use **Dry** to compare the selected input with the processed sound. A soft guard limits output peaks to about −1.1 dBFS in both modes. The channels crossfade over 10 ms. Automating **Channel** keeps both effects chains running during a switch.

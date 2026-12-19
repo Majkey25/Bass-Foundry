@@ -434,6 +434,10 @@ struct Console final : Component, Timer {
         notify("Name the preset above. Enter saves, Esc cancels.");
     }
     void cancelSave() {
+        if (title.isVisible()) {
+            notice = 0;
+            repaint(noticeArea);
+        }
         appearance.setEnabled(true);
         title.setVisible(false);
         preset.setVisible(true);
@@ -455,10 +459,11 @@ struct Console final : Component, Timer {
     float graphRate = 48000;
     float hold[2]{-72, -72};
     int age[2]{};
+    const Rectangle<int> noticeArea{208, 56, 500, 14};
     void notify(const String &msg) {
         message = msg;
         notice = 135;
-        repaint(0, 642, 1032, 48);
+        repaint(noticeArea);
     }
     void updateDisplay() {
         const auto v = proc.slot[side].values();
@@ -510,7 +515,7 @@ struct Console final : Component, Timer {
             }
         }
         if (notice > 0 && !--notice)
-            repaint(0, 642, 1032, 48);
+            repaint(noticeArea);
         if (changed) {
             if (skin.analog())
                 repaint(770, 87, 220, 147);
@@ -846,13 +851,8 @@ struct Console final : Component, Timer {
                  compact() ? 21.f : skin.analog() ? 15.5f : i < 6 ? 18.f : 17.f,
                  i < 6 || skin.analog() || skin.simple() ? skin.primary() : Colour(0xffcbd0d1), true);
         }
-    }
-    void paintOverChildren(Graphics &g) override {
-        if (notice && isEnabled()) {
-            const auto r = Rectangle<int>(162, 644, 708, 40);
-            hardware::fill(g, r.toFloat(), 0xff0b0d0f, 4);
-            text(g, message, r.reduced(10, 0), 16, paper, true);
-        }
+        if (notice && isEnabled())
+            text(g, message, noticeArea, 14, skin.primary(), true);
     }
 };
 struct Editor final : AudioProcessorEditor {
