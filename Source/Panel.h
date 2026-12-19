@@ -39,31 +39,36 @@ inline Image dialFace(bool alloy) {
             if (r >= 1)
                 continue;
             const float theta = std::atan2(v, u);
-            const float light = -.8f * std::sin(theta) - .6f * std::cos(theta);
-            const float brushed = 2.2f * std::cos(r * 233) + 1.2f * std::cos(r * 126);
-            const float reflection = std::cos(theta * 2 + .65f) * .60f + std::sin(theta * 4 + .9f) * .25f +
-                                     .15f * std::cos(theta * 6 - .6f);
-            float value;
-            if (r > .975f)
-                value = 18 + 12 * light;
-            else if (r > .879f)
-                value = 39 + 18 * light + 16 * std::sin(64 * theta);
-            else if (r > .855f)
-                value = 12;
-            else if (r > .797f)
-                value = (alloy ? 146 : 78) + (alloy ? 95 : 52) * light;
-            else if (r > .775f)
-                value = (alloy ? 202 : 45) - light * 36;
+            // A knurled black skirt, raised shoulder and inset spun-metal cap.
+            const float light = -.88f * std::sin(theta) - .48f * std::cos(theta);
+            const float ridge = std::cos(40 * theta);
+            const float brushed = 3.f * std::cos(r * 285) + 1.8f * std::cos(r * 137);
+            const float shine = std::pow(std::abs(std::cos(theta + .93f)), 12.f);
+            const float sheen = std::cos(theta * 2 + 1.1f) * .68f + std::sin(theta * 6 - .4f) * .32f;
+            float v0;
+            if (r > .974f)
+                v0 = 11 + 7 * light;
+            else if (r > .835f)
+                v0 = 18 + 10 * light + (13 + 11 * light) * ridge + 8 * ridge * ridge + 9 * shine;
+            else if (r > .799f)
+                v0 = 32 + 25 * light + 7 * ridge;
+            else if (r > .745f)
+                v0 = 24 - 17 * light;
+            else if (r > .718f)
+                v0 = 8;
+            else if (r > .667f)
+                v0 = (alloy ? 136 : 49) + (alloy ? 104 : 38) * light + 24 * shine;
+            else if (r > .648f)
+                v0 = alloy ? 212 - 28 * light : 18;
             else if (alloy)
-                value = 183 + 48 * reflection - 20 * v + brushed;
+                v0 = 148 + 59 * sheen - 36 * v + 60 * shine + brushed;
             else
-                value = 56 - 21 * v + 6 * reflection + brushed * .58f;
-            const float c = jlimit(0.f, 1.f, value / 255);
-            const bool silver = alloy && r < .855f;
-            pixels.setPixelColour(x, y,
-                                  Colour::fromFloatRGBA(c, silver ? c * .99f : c * 1.04f,
-                                                        silver ? c * .95f : c * 1.09f,
-                                                        jlimit(0.f, 1.f, (1 - r) * size * .5f)));
+                v0 = 44 - 28 * v + 8 * sheen + 8 * shine + brushed * .42f;
+            const float c = jlimit(0.f, 1.f, v0 / 255);
+            const bool silver = alloy && r < .72f;
+            pixels.setPixelColour(x, y, Colour::fromFloatRGBA(c, silver ? c * .98f : c,
+                                      silver ? c * .92f : std::min(1.f, c * 1.03f),
+                                      jlimit(0.f, 1.f, (1 - r) * size * .5f)));
         }
     return image;
 }
@@ -79,8 +84,8 @@ struct Skin final : LookAndFeel_V4 {
         if (analog())
             return Colour(dirty ? 0xffff8854 : 0xffffc36f);
         if (simple())
-            return Colour(dirty ? 0xffb34517 : 0xff245bcc);
-        return dirty ? flame : Colour(0xff58e3dd);
+            return Colour(dirty ? 0xffad391b : 0xff1a2526);
+        return dirty ? Colour(0xffff8762) : Colour(0xff9fefcb);
     }
     void setLook(Look current, bool dirty) {
         look = current;
@@ -89,8 +94,6 @@ struct Skin final : LookAndFeel_V4 {
         setColour(Slider::textBoxTextColourId, primary());
         setColour(TextEditor::focusedOutlineColourId, simple() ? Colour(0xff83aaff) : tint);
     }
-    String bankTitle;
-    int bankSide = -1, bankIndex = -1;
     Image alloy = dialFace(true), carbon = dialFace(false);
     Skin() {
         setColour(Label::textColourId, paper);
@@ -109,7 +112,7 @@ struct Skin final : LookAndFeel_V4 {
     }
     Font getLabelFont(Label &label) override {
         const auto *knob = label.findParentComponentOfClass<Slider>();
-        return face(knob && knob->getSliderStyle() == Slider::LinearVertical ? 26.f : 17.f, true);
+        return face(knob && knob->getSliderStyle() == Slider::LinearVertical ? 21.f : 16.f, true);
     }
     Font getPopupMenuFont() override { return face(17); }
     void drawButtonBackground(Graphics &g, Button &b, const Colour &, bool over, bool down) override {
@@ -117,11 +120,13 @@ struct Skin final : LookAndFeel_V4 {
         const auto r = b.getLocalBounds().toFloat().reduced(.6f);
         const bool on = b.getToggleState();
         const bool focus = b.hasKeyboardFocus(false);
-        if (id == "look") {
-            g.setColour(on ? tint : over ? subtle().withAlpha(.15f) : Colours::transparentBlack);
-            g.fillRoundedRectangle(r, 4);
+        if (id == "appearance" || id == "save" || b.getButtonText() == "<" || b.getButtonText() == ">") {
+            if (over || down || focus) {
+                g.setColour(primary().withAlpha(down ? .16f : .08f));
+                g.fillRoundedRectangle(r, 4);
+            }
             if (focus) {
-                g.setColour(primary());
+                g.setColour(tint);
                 g.drawRoundedRectangle(r, 4, 1);
             }
             return;
@@ -137,35 +142,53 @@ struct Skin final : LookAndFeel_V4 {
         }
         const bool lit = on && (id == "channel" || id == "dry");
         if (simple()) {
-            g.setColour(on ? tint : Colour(over || down ? 0xffe6ebf0 : 0xffffffff));
-            g.fillRoundedRectangle(r, 6);
-            g.setColour(focus || over ? primary() : on ? tint : Colour(0xffcbd1d9));
-            g.drawRoundedRectangle(r, 6, 1);
+            const bool selector = id == "channel" || id == "dry";
+            if (on || over || down) {
+                g.setColour(on ? tint : Colour(0xffe7e8e4));
+                g.fillRoundedRectangle(r, 5);
+            }
+            if (focus || (selector && over) || id == "modelMenu" || id == "src") {
+                g.setColour(focus ? tint : Colour(0xffd2d4d0));
+                g.drawRoundedRectangle(r, 5, 1);
+            }
             return;
         }
         if (analog()) {
             const bool inset = id == "patch" || id == "src";
-            g.setColour(Colour(0xff090909));
-            g.fillRoundedRectangle(r, 5);
+            g.setColour(Colour(0xff090b0d));
+            g.fillRoundedRectangle(r, 4);
+            g.setColour(Colour(0xff555b5e));
+            g.drawRoundedRectangle(r, 4, 1);
             if (!inset) {
-                const auto a = lit ? tint.brighter(.22f) : Colour(on ? 0xff292722 : 0xff5b5954);
-                const auto btm = lit ? tint.darker(.24f) : Colour(on ? 0xff151515 : 0xff2b2a28);
-                g.setGradientFill(ColourGradient(down ? btm : a, 0, 1, down ? a : btm, 0, r.getBottom(), false));
-                g.fillRoundedRectangle(r.reduced(1.4f, 2), 3);
-                line(g, Colour(on ? 0x33928a7f : 0x538e8b81), 4, 3, r.getWidth() - 7);
+                const bool pressed = on || down;
+                const auto key = r.reduced(3, 3).translated(0, pressed ? 1.f : -1.f);
+                const auto a = lit ? tint.brighter(.22f) : Colour(pressed ? 0xff212629 : 0xff525a60);
+                const auto z = lit ? tint.darker(.3f) : Colour(pressed ? 0xff404448 : 0xff262a2e);
+                g.setGradientFill(ColourGradient(a, 0, key.getY(), z, 0, key.getBottom(), false));
+                g.fillRoundedRectangle(key, 2);
+                line(g, Colour(pressed ? 0x16000000 : 0x709aa2ac), 5, key.getY(), r.getWidth()-9, 1);
+                line(g, Colour(pressed ? 0x55a19a91 : 0xb4000000), 5, key.getBottom(), r.getWidth()-9, 1);
             }
-            g.setColour(focus ? paper : over ? tint : on ? tint.withAlpha(.6f) : Colour(0xff56544d));
-            g.drawRoundedRectangle(r, 5, 1);
+            if (over || focus) {
+                g.setColour(focus ? paper : tint);
+                g.drawRoundedRectangle(r, 4, 1);
+            }
             return;
         }
-        Colour fill = lit             ? tint
-                      : id == "patch" ? glass
-                      : on            ? ink.interpolatedWith(tint, .11f)
-                                      : Colour(0xff232d38);
-        g.setColour(down ? fill.darker(.16f) : over ? fill.brighter(.11f) : fill);
-        g.fillRoundedRectangle(r, 5);
-        g.setColour(focus ? paper : on ? tint.withAlpha(.8f) : over ? muted : edge);
-        g.drawRoundedRectangle(r, 5, 1);
+        if (id == "circuit") {
+            if (over || on) {
+                g.setColour(on ? tint.withAlpha(.08f) : Colour(0xff242629));
+                g.fillRoundedRectangle(r.reduced(3, 5), 4);
+            }
+        } else {
+            const auto background = lit ? tint : Colour(id == "patch" ? 0xff252729 : 0xff292b2e);
+            g.setColour(down ? background.darker(.15f) : over ? background.brighter(.12f) : background);
+            g.fillRoundedRectangle(r, 4);
+        }
+        if (focus) {
+            g.setColour(paper);
+            g.drawRoundedRectangle(r, 4, 1);
+        }
     }
     void drawButtonText(Graphics &g, TextButton &b, bool, bool) override {
         const auto id = b.getComponentID();
@@ -181,13 +204,19 @@ struct Skin final : LookAndFeel_V4 {
             arrow.lineTo(cx + 62, cy + 2);
             arrow.lineTo(cx + 66, cy - 2);
             stroke(g, arrow, tint, 1.3f);
-        } else if (id == "look") {
-            text(g, name, r, 16, on ? foreground : primary(), true);
+        } else if (id == "appearance") {
+            Path mark;
+            mark.addRoundedRectangle(8, cy - 7, 17, 14, 2);
+            mark.startNewSubPath(14, cy - 7);
+            mark.lineTo(14, cy + 7);
+            mark.startNewSubPath(14, cy);
+            mark.lineTo(25, cy);
+            stroke(g, mark, subtle(), 1.45f);
+            text(g, name, r.withTrimmedLeft(27), 16, primary(), true);
         } else if (id == "patch" || id == "src" || id == "modelMenu") {
             const auto body = r.withTrimmedLeft(14).withTrimmedRight(30);
             if (id == "patch") {
-                text(g, bankTitle, body.withY(3).withHeight(17), 14, tint, true, Justification::centredLeft);
-                text(g, name, body.withY(18).withHeight(26), 20, primary(), true, Justification::centredLeft);
+                text(g, name, body, 20, primary(), true, Justification::centred);
             } else {
                 text(g, name, body, 16, primary(), true, Justification::centredLeft);
             }
@@ -232,7 +261,7 @@ struct Skin final : LookAndFeel_V4 {
                             symbol.lineTo(x, y);
                     }
                 }
-            const auto c = on ? (simple() ? Colours::white : tint) : primary();
+            const auto c = on ? (simple() ? Colours::white : tint) : (analog() ? primary() : subtle());
             stroke(g, symbol, on ? c : subtle());
             text(g, name, r.withTrimmedLeft(33), 17, c, true);
         } else if (id == "spectrum") {
@@ -272,15 +301,17 @@ struct Skin final : LookAndFeel_V4 {
         const float base = slider.getMinimum() < 0 && slider.getMaximum() > 0
                                ? float(y + h * (1 - slider.valueToProportionOfLength(0)))
                                : float(y + h);
-        g.setColour(Colour(0xffdce0e5));
-        g.fillRoundedRectangle(cx - 3, float(y), 6, float(h), 3);
+        const auto track = Colour(0xffd9dbd7);
+        g.setColour(track);
+        g.fillRoundedRectangle(cx - 2, float(y), 4, float(h), 2);
         g.setColour(tint);
-        g.fillRoundedRectangle(cx - 3, std::min(pos, base), 6, std::abs(pos - base), 3);
+        g.fillRoundedRectangle(cx - 2, std::min(pos, base), 4, std::abs(pos - base), 2);
         if (base < y + h)
-            line(g, subtle(), cx - 10, base, 20, 1);
-        g.setColour(slider.isMouseOverOrDragging() || slider.hasKeyboardFocus(true) ? tint : primary());
-        g.fillRoundedRectangle(cx - 21, pos - 10, 42, 20, 5);
-        line(g, Colours::white, cx - 13, pos - 1, 26, 2);
+            line(g, subtle(), cx - 8, base, 16, 1);
+        const bool hot = slider.isMouseOverOrDragging() || slider.hasKeyboardFocus(true);
+        g.setColour(hot ? Colour(0xff4a5e61) : tint);
+        g.fillRoundedRectangle(cx - 20, pos - 8, 40, 16, 3);
+        line(g, Colours::white, cx - 12, pos - .75f, 24, 1.5f);
     }
     void drawRotarySlider(Graphics &g, int x, int y, int w, int h, float pos, float lo, float hi,
                           Slider &slider) override {
@@ -298,49 +329,54 @@ struct Skin final : LookAndFeel_V4 {
         };
         const float rim = outer - (main ? 7.f : 5.f), radius = rim - 4;
         if (!analog()) {
-            const float size = main ? 4.5f : 3.3f;
+            const float size = main ? 3.2f : 2.5f;
             if (!simple()) {
-                g.setGradientFill(ColourGradient(Colour(0xff333c46), cx, cy - rim,
-                                                 Colour(0xff10151c), cx, cy + rim, false));
+                g.setColour(Colour(0x9c070709));
+                g.fillEllipse(cx - radius, cy - radius + 2, 2 * radius, 2 * radius);
+                g.setGradientFill(ColourGradient(Colour(0xff393b3e), cx, cy - radius,
+                                                 Colour(0xff222325), cx, cy + radius, false));
                 g.fillEllipse(cx - radius, cy - radius, 2 * radius, 2 * radius);
-                g.setColour(Colour(0xff404954));
+                g.setColour(Colour(0xff55575a));
                 g.drawEllipse(cx - radius, cy - radius, 2 * radius, 2 * radius, 1);
             }
-            arc(lo, hi, rim, Colour(simple() ? 0xffd9dfe5 : 0xff39434c), size);
+            arc(lo, hi, rim, Colour(simple() ? 0xffd9dfe5 : 0xff464749), size);
             if (std::abs(zero - angle) > .001f)
                 arc(std::min(zero, angle), std::max(zero, angle), rim, tint, size);
             const float dx = std::sin(angle), dy = -std::cos(angle);
             g.setColour(primary());
-            g.drawLine(cx + radius * .4f * dx, cy + radius * .4f * dy,
+            g.drawLine(cx + radius * .27f * dx, cy + radius * .27f * dy,
                        cx + radius * .9f * dx, cy + radius * .9f * dy, main ? 3.5f : 2.7f);
             if (active)
                 arc(lo, hi, outer - 1, tint, 1);
             return;
         }
-        const int steps = main ? 32 : 16;
+        const int steps = main ? 30 : 20;
         for (int i = 0; i <= steps; ++i) {
             const float a = lo + (hi - lo) * i / steps, dx = std::sin(a), dy = -std::cos(a);
-            const float l = i % 4 == 0 ? (main ? 4.5f : 3.f) : 1.6f;
-            g.setColour(i % 4 == 0 ? muted : Colour(0xff686e73));
-            g.drawLine(cx + outer * dx, cy + outer * dy, cx + (outer - l) * dx, cy + (outer - l) * dy,
-                       i % 4 == 0 ? 1.35f : 1.f);
+            const bool major = i % 5 == 0;
+            const float length = major ? 5.f : 2.3f;
+            g.setColour(major ? paper : Colour(0xffa7a9a8));
+            g.drawLine(cx + outer * dx, cy + outer * dy, cx + (outer - length) * dx,
+                       cy + (outer - length) * dy, major ? 1.65f : 1.f);
         }
-        g.setColour(Colours::black.withAlpha(.25f));
-        g.fillEllipse(cx - radius - 2, cy - radius + 3, 2 * radius + 4, 2 * radius + 4);
-        g.setColour(Colours::black.withAlpha(.62f));
-        g.fillEllipse(cx - radius - 1, cy - radius + 3, 2 * radius + 2, 2 * radius + 1);
-        arc(lo, hi, rim, Colour(0xff090b0c), main ? 4.5f : 3.6f);
-        arc(lo, hi, rim, Colour(0xff454a4e), main ? 2.8f : 2.f);
-        if (std::abs(zero - angle) > .001f)
-            arc(std::min(zero, angle), std::max(zero, angle), rim, active ? paper : tint, main ? 3.5f : 2.6f);
+        const float knob = outer - 8;
+        for (int i = 6; i > 0; --i) {
+            g.setColour(Colour(0x36020304));
+            g.fillEllipse(cx - knob - i + 1, cy - knob - i + 4, 2 * (knob + i), 2 * (knob + i));
+        }
+        g.setOpacity(1.f);
         g.setImageResamplingQuality(Graphics::highResamplingQuality);
         g.drawImage(main ? alloy : carbon,
-                    Rectangle<float>(cx - radius, cy - radius, 2 * radius, 2 * radius));
+                    Rectangle<float>(cx - knob, cy - knob, 2 * knob, 2 * knob));
         const float dx = std::sin(angle), dy = -std::cos(angle);
         Path needle;
-        needle.startNewSubPath(cx + dx * radius * .37f, cy + dy * radius * .37f);
-        needle.lineTo(cx + dx * radius * .86f, cy + dy * radius * .86f);
-        stroke(g, needle, main ? glass : paper, main ? 3.5f : 2.5f);
+        needle.startNewSubPath(cx + dx * knob * .36f, cy + dy * knob * .36f);
+        needle.lineTo(cx + dx * knob * .69f, cy + dy * knob * .69f);
+        stroke(g, needle, main ? glass : paper, main ? 3.4f : 2.8f);
+        Path stripe;
+        stripe.startNewSubPath(cx + dx * knob * .75f, cy + dy * knob * .75f);
+        stripe.lineTo(cx + dx * knob * .96f, cy + dy * knob * .96f);
+        stroke(g, stripe, paper, 3);
         if (active)
             arc(lo, hi, outer + 1.5f, tint, .9f);
     }

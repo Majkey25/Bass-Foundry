@@ -1,4 +1,5 @@
 #include "Hardware.h"
+#include "Appearance.h"
 #include "Spectrum.h"
 using namespace juce;
 using namespace bf;
@@ -30,8 +31,9 @@ struct Console final : Component, Timer {
     Skin skin;
     Spectrum spectrum;
     TextButton analyse{"Output spectrum"};
-    TextButton looks[3], eqPage{"EQ"}, plot{"EQ graph"}, expand{"All controls"}, modelMenu, reference;
-    static constexpr const char *names[]{"Analog", "Modern", "Simple"};
+    TextButton appearance{"Appearance"}, eqPage{"EQ"}, plot{"EQ graph"}, expand{"All controls"}, modelMenu, reference;
+    std::function<void()> showAppearance;
+    std::function<void(Look)> refreshAppearance;
     std::optional<SharedResourcePointer<hardware::Rack>> rack;
     bool detailed = false, graphOpen = false;
     int page = -1;
@@ -52,7 +54,7 @@ struct Console final : Component, Timer {
     std::unique_ptr<Foundry::Tree::SliderAttachment> links[knobCount];
     TextEditor title;
     TooltipWindow tips{this, 650};
-    String message, alternate;
+    String message;
     int side = -1, notice = 0, activeDrags = 0;
     float levels[3]{-72, -72, 0};
     Look savedLook() const {
@@ -63,10 +65,13 @@ struct Console final : Component, Timer {
         skin.setLook(savedLook(), proc.channel->load() > .5f);
         setLookAndFeel(&skin);
         setSize(1032, 690);
-        auto button = [&](TextButton &b, int x, int y, int w, int h, auto action) {
+        auto wire = [&](TextButton &b, auto action) {
             addAndMakeVisible(b);
-            b.setBounds(x, y, w, h);
             b.onClick = action;
+        };
+        auto button = [&](TextButton &b, int x, int y, int w, int h, auto action) {
+            wire(b, action);
+            b.setBounds(x, y, w, h);
         };
         clean.setComponentID("channel");
         dirty.setComponentID("channel");
@@ -77,10 +82,10 @@ struct Console final : Component, Timer {
         next.setTitle("Next preset");
         prev.setTooltip("Previous preset");
         next.setTooltip("Next preset");
-        button(clean, 232, 16, 80, 44, [this] { select(0); });
-        button(dirty, 316, 16, 80, 44, [this] { select(1); });
-        button(prev, 412, 16, 36, 44, [this] { step(-1); });
-        button(next, 756, 16, 36, 44, [this] { step(1); });
+        button(clean, 24, 16, 84, 40, [this] { select(0); });
+        button(dirty, 112, 16, 84, 40, [this] { select(1); });
+        button(prev, 232, 16, 40, 40, [this] { step(-1); });
+        button(next, 634, 16, 40, 40, [this] { step(1); });
         preset.setComponentID("patch");
         preset.onStep = [this](int direction) {
             if (proc.isModified(side))
@@ -88,48 +93,43 @@ struct Console final : Component, Timer {
             else
                 step(direction);
         };
-        button(preset, 452, 14, 300, 48, [this] { menu(); });
-        button(save, 808, 16, 104, 44, [this] {
+        button(preset, 276, 16, 354, 40, [this] { menu(); });
+        button(save, 678, 16, 100, 40, [this] {
             if (title.isVisible())
                 commit();
             else
                 beginSave();
         });
-        button(monitor, 920, 16, 88, 44, [this] {
+        button(monitor, 796, 16, 76, 40, [this] {
             Foundry::set(*proc.state.getParameter("dry"), proc.bypass->load() > .5f ? 0.f : 1.f);
             sync();
         });
         monitor.setTooltip("Monitor the selected instrument input without the effect.");
-        button(src, 880, 556, 124, 36, [this] { sourceMenu(); });
+        wire(src, [this] { sourceMenu(); });
         src.setTooltip("Select the left channel, the right channel or their average.");
-        for (int i = 0; i < 3; ++i) {
-            looks[i].setComponentID("look");
-            looks[i].setButtonText(names[i]);
-            looks[i].setTooltip("Use this appearance in this DAW session.");
-            button(looks[i], 733 + 91 * i, 651, 90, 32, [this, i] {
-                if (!activeDrags) {
-                    setPreference("appearance", names[i]);
-                    sync();
-                }
-            });
-        }
+        appearance.setComponentID("appearance");
+        button(appearance, 884, 16, 124, 40, [this] {
+            if (!activeDrags && !title.isVisible() && showAppearance)
+                showAppearance();
+        });
+        appearance.setTooltip("Preview and choose a layout.");
         eqPage.setComponentID("tab");
-        button(eqPage, 30, 471, 94, 34, [this] { show(-1); });
+        wire(eqPage, [this] { show(-1); });
         plot.setTooltip("Switch between the illuminated VU meters and the interactive EQ graph.");
-        button(plot, 839, 474, 152, 29, [this] {
+        wire(plot, [this] {
             if (!activeDrags) {
                 graphOpen = !graphOpen;
                 arrange();
             }
         });
-        button(expand, 816, 547, 170, 45, [this] {
+        wire(expand, [this] {
             if (!activeDrags) {
                 detailed = !detailed;
                 arrange();
             }
         });
         modelMenu.setComponentID("modelMenu");
-        button(modelMenu, 115, 547, 176, 45, [this] { circuitMenu(); });
+        wire(modelMenu, [this] { circuitMenu(); });
         reference.setComponentID("reference");
         reference.setTooltip("Set the sine peak that reads 0 VU. This does not change audio gain.");
         button(reference, 55, 263, 193, 26, [this] {
@@ -152,7 +152,7 @@ struct Console final : Component, Timer {
         for (int i = 0; i < 6; i++) {
             circuit[i].setComponentID("circuit");
             circuit[i].setButtonText(circuits[i]);
-            button(circuit[i], 26 + 138 * i, 84, 130, 36, [this, i] {
+            wire(circuit[i], [this, i] {
                 Foundry::set(*proc.slot[side].params[Model], float(i));
                 sync();
             });
@@ -160,13 +160,13 @@ struct Console final : Component, Timer {
         for (int i = 0; i < int(std::size(tabs)); i++) {
             tabs[i].setComponentID("tab");
             tabs[i].setButtonText(StringArray{"Dynamics", "Effects", "Advanced", "Voicing", "Motion"}[i]);
-            button(tabs[i], 22 + 121 * i, 487, 119, 37, [this, i] { show(i); });
+            wire(tabs[i], [this, i] { show(i); });
         }
         analyse.setComponentID("spectrum");
         analyse.setTooltip("Show the mono output behind the EQ curve, from -72 to 0 dBFS.");
         analyse.setToggleState(true, dontSendNotification);
         analyse.setClickingTogglesState(true);
-        button(analyse, 678, 489, 168, 32, [this] {
+        wire(analyse, [this] {
             proc.monitor.enabled.store(analyse.getToggleState());
             spectrum.clear();
             repaintGraph();
@@ -213,11 +213,10 @@ struct Console final : Component, Timer {
             return;
         page = n;
         eqPage.setToggleState(page == -1, dontSendNotification);
-        const int row = skin.analog() ? page : std::max(0, page);
         for (int i = 0; i < int(std::size(tabs)); i++)
-            tabs[i].setToggleState(i == row, dontSendNotification);
+            tabs[i].setToggleState(i == page, dontSendNotification);
         for (int i = 6; i < knobCount; i++)
-            knobs[i].setVisible(!compact() && ((i < 12 && !skin.analog()) || i / 6 - 2 == row));
+            knobs[i].setVisible(!compact() && i / 6 - 2 == page);
         repaint();
     }
     void arrange() {
@@ -225,30 +224,32 @@ struct Console final : Component, Timer {
         const bool analog = skin.analog(), small = compact();
         if (analog && !rack)
             rack.emplace();
-        for (int i = 0; i < 3; ++i)
-            looks[i].setToggleState(int(skin.look) == i, dontSendNotification);
         for (int i = 0; i < 6; ++i) {
             circuit[i].setVisible(!small);
-            circuit[i].setBounds(analog ? Rectangle<int>(42 + 159 * i, 305, 153, 33)
-                                         : Rectangle<int>(26 + 138 * i, 84, 130, 36));
+            circuit[i].setBounds(analog ? Rectangle<int>(47 + 158 * i, 310, 148, 36)
+                                         : Rectangle<int>(26 + 164 * i, 75, 160, 46));
         }
+        eqPage.setVisible(!small);
+        eqPage.setBounds(analog ? Rectangle<int>(33, 495, 101, 38)
+                                : Rectangle<int>(24, 465, 126, 40));
         for (int i = 0; i < 5; ++i) {
             tabs[i].setVisible(!small);
-            tabs[i].setBounds(analog ? Rectangle<int>(126 + 136 * i, 471, 134, 34)
-                                      : Rectangle<int>(22 + 121 * i, 487, 119, 37));
+            tabs[i].setBounds(analog ? Rectangle<int>(136 + 133 * i, 495, 132, 38)
+                                      : Rectangle<int>(150 + 133 * i, 465, 133, 40));
         }
-        eqPage.setVisible(analog);
         reference.setVisible(analog && !graphOpen);
         plot.setVisible(analog);
+        plot.setBounds(831, 499, 164, 30);
         plot.setButtonText(graphOpen ? "VU meters" : "EQ graph");
         modelMenu.setVisible(small);
         expand.setVisible(skin.simple());
         expand.setButtonText(small ? "All controls" : "Main only");
-        expand.setBounds(small ? Rectangle<int>(816, 547, 170, 45) : Rectangle<int>(880, 599, 124, 36));
-        src.setBounds(small ? Rectangle<int>(439, 547, 176, 45)
+        expand.setBounds(small ? Rectangle<int>(826, 583, 154, 44) : Rectangle<int>(842, 640, 166, 36));
+        modelMenu.setBounds(120, 583, 154, 44);
+        src.setBounds(small ? Rectangle<int>(432, 583, 158, 44)
                             : analog ? Rectangle<int>(845, 241, 134, 33)
-                                     : Rectangle<int>(880, 556, 124, 36));
-        analyse.setBounds(analog ? 311 : 678, analog ? 238 : 489, 168, 32);
+                                     : Rectangle<int>(skin.simple() ? 695 : 860, 640, 146, 36));
+        analyse.setBounds(analog ? 311 : 831, analog ? 238 : 465, 168, analog ? 32 : 40);
         analyse.setVisible(graphVisible());
         proc.monitor.enabled.store(graphVisible() && analyse.getToggleState());
         if (!graphVisible())
@@ -261,15 +262,14 @@ struct Console final : Component, Timer {
             k.setSliderStyle(fader ? Slider::LinearVertical : Slider::RotaryHorizontalVerticalDrag);
             k.setTextBoxStyle(Slider::TextBoxBelow, false, fader ? 135 : 110, fader ? 40 : 22);
             if (fader) {
-                k.setBounds(47 + 161 * i, 211, 135, 288);
+                k.setBounds(48 + 160 * i, 208, 135, 310);
                 // A relative drag follows the handle without jumping to a click on the track.
                 const auto travel = k.getPositionOfValue(k.getMinimum()) - k.getPositionOfValue(k.getMaximum());
                 k.setMouseDragSensitivity(std::max(1, roundToInt(travel)));
             } else if (analog)
-                k.setBounds(51 + 159 * (i % 6), main ? 361 : 529, 134, main ? 107 : 109);
+                k.setBounds(54 + 158 * (i % 6), main ? 369 : 558, 134, 118);
             else
-                k.setBounds(27 + 138 * (i % 6), main ? 152 : i < 12 ? 400 : 548, 128,
-                            main ? 118 : i < 12 ? 84 : 90);
+                k.setBounds(39 + 164 * (i % 6), main ? 341 : 530, 134, main ? 116 : 92);
             if (!fader)
                 k.setMouseDragSensitivity(195);
         }
@@ -297,6 +297,8 @@ struct Console final : Component, Timer {
                     editor && knob.isParentOf(editor))
                     return;
         if (skin.look != look && activeDrags == 0) {
+            if (refreshAppearance)
+                refreshAppearance(look);
             skin.setLook(look, mode != 0);
             title.setColour(TextEditor::focusedOutlineColourId, skin.tint);
             sendLookAndFeelChange();
@@ -328,28 +330,18 @@ struct Console final : Component, Timer {
         src.setEnabled(!mono);
         src.setButtonText(
             mono ? String("Mono")
-                 : StringArray{"L  /  Left", "R  /  Right", "L + R  /  Sum"}[int(proc.source->load())]);
+                 : StringArray{"Left", "Right", "Sum"}[int(proc.source->load())]);
         // Keep the marker visible when a long preset name is truncated.
         const auto current = proc.label(side);
+        const auto other = proc.label(1 - side);
+        if (clean.getTooltip() != (side ? other : current))
+            clean.setTooltip(side ? other : current);
+        if (dirty.getTooltip() != (side ? current : other))
+            dirty.setTooltip(side ? current : other);
         const auto label = (proc.isModified(side) ? "*  " : "") + current;
-        const int factory = proc.factoryIndex(side);
-        if (skin.bankSide != side || skin.bankIndex != factory) {
-            skin.bankSide = side;
-            skin.bankIndex = factory;
-            skin.bankTitle = "My presets";
-            if (factory >= 0)
-                skin.bankTitle = "Factory   " + String(factory + 1).paddedLeft('0', 2) + " / "
-                                 + String(int(bank(side).size()));
-            preset.repaint();
-        }
         preset.setButtonText(label);
         if (preset.getTooltip() != label)
             preset.setTooltip(label);
-        const auto other = proc.label(1 - side);
-        if (alternate != other) {
-            alternate = other;
-            repaint(0, 648, 1032, 42);
-        }
     }
     Array<File> patches() const {
         auto files = Foundry::library(side).findChildFiles(File::findFiles, false, "*.bfpatch");
@@ -432,6 +424,7 @@ struct Console final : Component, Timer {
                         });
     }
     void beginSave() {
+        appearance.setEnabled(false);
         preset.setVisible(false);
         title.setText(proc.label(side) + " 2", false);
         title.setVisible(true);
@@ -441,6 +434,7 @@ struct Console final : Component, Timer {
         notify("Name the preset above. Enter saves, Esc cancels.");
     }
     void cancelSave() {
+        appearance.setEnabled(true);
         title.setVisible(false);
         preset.setVisible(true);
         save.setButtonText("Save as");
@@ -461,13 +455,11 @@ struct Console final : Component, Timer {
     float graphRate = 48000;
     float hold[2]{-72, -72};
     int age[2]{};
-    String hint;
     void notify(const String &msg) {
         message = msg;
         notice = 135;
-        repaint(0, 648, 1032, 42);
+        repaint(0, 642, 1032, 48);
     }
-    bool wheelHint = false, dryHint = false;
     void updateDisplay() {
         const auto v = proc.slot[side].values();
         const auto rate = proc.getSampleRate() >= 8000 ? float(proc.getSampleRate()) : 48000.f;
@@ -477,20 +469,6 @@ struct Console final : Component, Timer {
             plotted = v;
             graphRate = rate;
             repaintGraph();
-            repaint(0, 648, 1032, 42);
-        }
-        String help;
-        for (int i = 0; i < knobCount; ++i)
-            if (knobs[i].isShowing() &&
-                (knobs[i].isMouseOverOrDragging() || knobs[i].hasKeyboardFocus(true))) {
-                help = spec[knobKey(i)].hint;
-                break;
-            }
-        if (help != hint || wheelHint != preset.isMouseOver() || dryHint != monitor.getToggleState()) {
-            wheelHint = preset.isMouseOver();
-            dryHint = monitor.getToggleState();
-            hint = help;
-            repaint(0, 648, 1032, 42);
         }
     }
     void timerCallback() override {
@@ -532,14 +510,14 @@ struct Console final : Component, Timer {
             }
         }
         if (notice > 0 && !--notice)
-            repaint(0, 648, 1032, 42);
+            repaint(0, 642, 1032, 48);
         if (changed) {
             if (skin.analog())
                 repaint(770, 87, 220, 147);
             else if (compact())
-                repaint(36, 82, 964, 64);
+                repaint(36, 85, 964, 60);
             else
-                repaint(866, 108, 156, 422);
+                repaint(18, 633, 822, 52);
         }
     }
 
@@ -552,11 +530,12 @@ struct Console final : Component, Timer {
     static constexpr Node nodes[]{{BodyHz, Body, "Body"}, {BiteHz, Bite, "Bite"}, {Cab, Count, "Cab cut"}};
     int probeX = -1, hotNode = -1, dragged = -1;
     AffineTransform plotTransform() const {
-        return skin.analog() ? AffineTransform::scale(.88f, 1).translated(8, -153) : AffineTransform();
+        return skin.analog() ? AffineTransform::scale(.88f, 1).translated(8, -153)
+                             : AffineTransform::scale(1.20f, 1.64f).translated(-7, -321);
     }
     void repaintGraph() {
         if (graphVisible())
-            repaint(Rectangle<int>(16, 270, 840, 110).transformedBy(plotTransform()));
+            repaint(skin.analog() ? Rectangle<int>(16, 115, 755, 115) : Rectangle<int>(20, 120, 992, 193));
     }
     float startFrequency = 0, startGain = 0;
     float graphLimit() const { return std::min(20000.f, graphRate * .49f); }
@@ -628,7 +607,7 @@ struct Console final : Component, Timer {
         const auto dx = e.getDistanceFromDragStartX() / plotTransform().mat00;
         change(node.frequency, startFrequency * std::exp(graphSpan() * dx / 672));
         if (node.gain != Count)
-            change(node.gain, startGain - e.getDistanceFromDragStartY() * .5f);
+            change(node.gain, startGain - e.getDistanceFromDragStartY() * .5f / plotTransform().mat11);
         updateDisplay();
     }
     void finishNode() {
@@ -655,6 +634,8 @@ struct Console final : Component, Timer {
             return 20 * std::exp(column * span / 112) * Spectrum::size / graphRate;
         };
         const auto &levels = spectrum.levels;
+        Path envelope;
+        envelope.startNewSubPath(144, 352);
         for (int i = 0; i < 112; ++i) {
             const float center = bin(i + .5f);
             const int lower = int(center);
@@ -663,8 +644,14 @@ struct Console final : Component, Timer {
             for (int k = int(std::ceil(bin(float(i)))); k < upper; ++k)
                 level = std::max(level, levels[k]);
             const float h = jlimit(0.f, 72.f, level - Spectrum::floorDb);
-            if (h > .5f)
-                line(g, displayColour().withAlpha(.25f), 144.f + i * 6, 352 - h, 4.f, h);
+            envelope.lineTo(147.f + i * 6, 352 - h);
+        }
+        envelope.lineTo(816, 352);
+        envelope.closeSubPath();
+        g.setGradientFill(ColourGradient(Colour(0x95849097), 0, 286, Colour(0x27747d87), 0, 352, false));
+        g.fillPath(envelope);
+        if (!skin.analog()) {
+            stroke(g, envelope, Colour(0x6088969b), .75f);
         }
     }
     Colour displayColour() const {
@@ -675,18 +662,25 @@ struct Console final : Component, Timer {
         g.addTransform(plotTransform());
         const Colour t = displayColour();
         const Rectangle<float> display{24, 274, 824, 104};
-        g.setColour(Colour(0xff0d1012));
-        g.fillRoundedRectangle(display, 5);
-        g.setColour(Colour(0xff43494c));
-        g.drawRoundedRectangle(display, 5, 1);
-        line(g, edge, 118, 284, 1, 84);
+        g.setColour(Colour(skin.analog() ? 0xff0d1012 : 0xff0e0f11));
+        g.fillRoundedRectangle(display, 4);
+        g.setColour(Colour(0xff323436));
+        g.drawRoundedRectangle(display, 4, .8f);
+        line(g, Colour(0xff303135), 118, 284, .8f, 84);
+        const auto caption = [&](Graphics &target, const String &s, Rectangle<int> r, float h,
+                                 Colour colour, bool strong = false, int align = Justification::centred) {
+            Graphics::ScopedSaveState saved(target);
+            if (!skin.analog())
+                target.addTransform(AffineTransform::scale(1.f, .73f, 0, r.getCentreY()));
+            text(target, s, r, skin.analog() ? h : h * .84f, colour, strong, align);
+        };
         const ToneResponse response(plotted, graphRate);
         for (int f : {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000}) {
             if (f > graphLimit())
                 continue;
             const auto x = graphX(float(f));
             line(g, Colour(0xff252c2e), x, 280, 1, 73);
-            text(g, f < 1000 ? String(f) : String(f / 1000) + "k", {roundToInt(x) - 19, 354, 38, 20},
+            caption(g, f < 1000 ? String(f) : String(f / 1000) + "k", {roundToInt(x) - 19, 354, 38, 20},
                  15, muted);
         }
         for (int dB : {-12, -6, 0, 6, 12})
@@ -708,7 +702,7 @@ struct Console final : Component, Timer {
         fill.closeSubPath();
         g.setGradientFill(ColourGradient(t.withAlpha(.32f), 0, 280, t.withAlpha(.015f), 0, 353, false));
         g.fillPath(fill);
-        stroke(g, path, t, 2.f);
+        stroke(g, path, t, skin.analog() ? 2.f : 1.65f);
         for (int i = 0; i < 3; ++i) {
             const auto node = nodes[i];
             const float hz = plotted[node.frequency];
@@ -716,12 +710,13 @@ struct Console final : Component, Timer {
                 continue;
             const float x = graphX(hz), y = graphY(response.magnitude(hz));
             const float radius = hotNode == i ? 6.f : 4.5f;
+            const float ry = radius * (skin.analog() ? 1.f : .732f);
             if (hotNode == i)
                 line(g, t.withAlpha(.5f), x, 280, 1, 73);
             g.setColour(hotNode == i ? t : glass);
-            g.fillEllipse(x - radius, y - radius, 2 * radius, 2 * radius);
+            g.fillEllipse(x - radius, y - ry, 2 * radius, 2 * ry);
             g.setColour(hotNode == i ? paper : t);
-            g.drawEllipse(x - radius, y - radius, 2 * radius, 2 * radius, 1.8f);
+            g.drawEllipse(x - radius, y - ry, 2 * radius, 2 * ry, 1.45f);
         }
         if (hotNode >= 0 || probeX >= 0) {
             const float hz = hotNode >= 0 ? plotted[nodes[hotNode].frequency]
@@ -733,96 +728,52 @@ struct Console final : Component, Timer {
                 g.setColour(paper);
                 g.fillEllipse(probeX - 3.5f, graphY(dB) - 3.5f, 7, 7);
             }
-            text(g, hotNode < 0 ? "EQ + Cab" : nodes[hotNode].name, {26, 288, 90, 22}, 17, paper, true);
-            text(g, String(roundToInt(hz)) + " Hz", {26, 314, 90, 22}, 16, t, true);
-            text(g, (dB > 0 ? String("+") : String()) + String(dB, 1) + " dB", {26, 338, 90, 22},
+            caption(g, hotNode < 0 ? "EQ + Cab" : nodes[hotNode].name, {26, 288, 90, 22}, 17, paper, true);
+            caption(g, String(roundToInt(hz)) + " Hz", {26, 314, 90, 22}, 16, t, true);
+            caption(g, (dB > 0 ? String("+") : String()) + String(dB, 1) + " dB", {26, 338, 90, 22},
                  15, paper, true);
         } else {
-            text(g, "EQ + Cab", {26, 352, 90, 21}, 15, t, true);
+            caption(g, "EQ + Cab", {26, 352, 90, 21}, 15, t, true);
             for (int dB : {-12, 0, 12})
-                text(g, (dB > 0 ? String("+") : String()) + String(dB) + " dB",
+                caption(g, (dB > 0 ? String("+") : String()) + String(dB) + " dB",
                      {27, 306 - 2 * dB, 77, 20}, 15, dB == 0 ? paper : muted, false,
                      Justification::centredRight);
         }
     }
-    void meters(Graphics &g) const {
-        g.setColour(glass);
-        g.fillRoundedRectangle(876, 92, 132, 430, 6);
-        g.setColour(Colour(0xff34383a));
-        g.drawRoundedRectangle(876, 92, 132, 430, 6, 1);
-        for (int c = 0; c < 2; ++c) {
-            const int x = c == 0 ? 895 : 969;
-            text(g, c == 0 ? "IN" : "OUT", {x - 12, 106, 44, 21}, 16, paper, true);
-            for (int j = 0; j < 48; ++j) {
-                const float limit = -60 + 1.25f * (j + 1);
-                const Colour colour = limit >= -1.25f ? Colour(0xffff6d5f)
-                                      : limit > -10   ? Colour(0xffffc168)
-                                                      : sea;
-                const bool peak = hold[c] >= limit && (j == 47 || hold[c] < limit + 1.25f);
-                g.setColour(levels[c] >= limit || peak ? colour : glass.interpolatedWith(colour, .125f));
-                g.fillRoundedRectangle(float(x), 417.f - 6 * j, 20.f, 4.f, 1.f);
-            }
-            text(g, levels[c] < -65 ? String("--") : String(levels[c], 1), {x - 19, 425, 58, 24}, 17, paper,
-                 true);
-        }
-        for (int d : {0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60}) {
-            const int y = 136 + d * 24 / 5;
-            text(g, d == 0 ? "0" : "-" + String(d), {924, y - 9, 36, 18}, 14, muted);
-            line(g, edge, 920, float(y), 4);
-            line(g, edge, 960, float(y), 4);
-        }
-        line(g, Colour(0xff292f31), 888, 455, 108);
-        text(g, "Gain reduction", {881, 459, 122, 22}, 15, muted, true);
-        text(g, String(levels[2], 1) + " dB", {881, 480, 122, 22}, 20, displayColour(), true);
-        for (int i = 0; i < 26; ++i)
-            line(g, levels[2] > i ? displayColour() : Colour(0xff282e30), 891.f + 4 * i, 506, 3, 6);
-        text(g, "Source", {880, 529, 124, 24}, 16, skin.subtle(), true);
-        if (skin.simple())
-            return;
-        text(g, "Output guard", {878, 600, 128, 20}, 15, muted);
-        text(g, "-1.1 dBFS", {878, 619, 128, 20}, 16, paper, true);
-    }
-    void logo(Graphics &g) const {
-        if (skin.analog()) {
-            g.setFont(Font(FontOptions("Georgia", 26, Font::bold | Font::italic)));
-            g.setColour(Colour(0xffffe8be));
-            g.drawFittedText("Bass Foundry", 18, 8, 194, 40, Justification::centred, 1);
-            text(g, "M A J K E Y   L A B", {23, 43, 179, 18}, 13, skin.subtle(), true);
-            line(g, skin.subtle(), 25, 52, 33);
-            line(g, skin.subtle(), 165, 52, 33);
-            return;
-        }
-        for (int i = 0; i < 5; i++) {
-            const float h = std::array<float, 5>{15, 31, 43, 27, 13}[i];
-            g.setColour(skin.tint);
-            g.fillRoundedRectangle(24.f + 7 * i, 37 - h / 2, 4.7f, h, 2.3f);
-        }
-        g.setFont(Font(FontOptions("Segoe UI", 25.5f, Font::bold)));
-        g.setColour(skin.primary());
-        g.drawText("BASS FOUNDRY", 68, 13, 189, 32, Justification::centredLeft);
-        text(g, "Majkey Lab", {69, 42, 160, 20}, 15, skin.subtle(), true, Justification::centredLeft);
-    }
-    void compactMeters(Graphics &g) const {
+    void strips(Graphics &g) const {
+        const bool small = compact();
+        const int width = small ? 382 : skin.simple() ? 218 : 274;
+        const int x0 = small ? 48 : 25;
+        const int y = small ? 113 : 657;
+        const auto track = Colour(skin.simple() ? 0xffd9d9d6 : 0xff3d3f40);
         for (int i = 0; i < 2; ++i) {
-            const int x = 48 + i * 397;
-            text(g, i ? "Out" : "In", {x, 94, 34, 32}, 18, skin.subtle(), true, Justification::centredLeft);
-            const float length = jlimit(0.f, 1.f, 1 + levels[i] / 60) * 247;
-            hardware::fill(g, {x+40.f, 107, 247, 6}, 0xffdce0e5, 3);
-            hardware::fill(g, {x+40.f, 107, length, 6}, levels[i] >= 0 ? 0xffc8412f : skin.tint.getARGB(), 3);
-            text(g, levels[i] < -60 ? "--" : String(levels[i], 1), {x+294, 94, 48, 32}, 17, skin.primary(), true);
+            const int x = x0 + i * width;
+            const float length = width - 113.f;
+            const float value = jlimit(0.f, 1.f, 1 + levels[i] / 60);
+            const auto ink = levels[i] >= 0 ? Colour(0xffeb4c3a) : skin.tint;
+            text(g, i ? "Out" : "In", {x, y-14, 38, 28}, 16, skin.subtle(), true, Justification::centredLeft);
+            hardware::fill(g, {x+36.f, y-2.f, length, 4}, track.getARGB(), 2);
+            if (value > 0)
+                hardware::fill(g, {x+36.f, y-2.f, value * length, 4}, ink.getARGB(), 2);
+            if (hold[i] > levels[i] + 1.f && hold[i] > -60)
+                line(g, ink, x+36.f+length*jlimit(0.f, 1.f, 1+hold[i]/60), y-4.f, 1.5f, 8);
+            text(g, levels[i] < -60 ? "--" : String(levels[i], 1),
+                 {x + width - 78, y-14, 53, 28}, 16, skin.primary(), true);
         }
-        text(g, "GR    " + String(levels[2], 1) + " dB", {832, 94, 154, 32}, 17, skin.subtle(), true);
-        text(g, "Circuit", {47, 547, 64, 45}, 18, skin.primary(), true, Justification::centredLeft);
-        text(g, "Source", {366, 547, 67, 45}, 18, skin.primary(), true, Justification::centredLeft);
-        for (const int y : {76, 143, 517, 624})
-            line(g, Colour(0xffd4dbe1), 35, float(y), 962);
+        text(g, "GR   " + String(levels[2], 1) + " dB", {x0+2*width, y-14, small ? 168 : 117, 28},
+             16, skin.subtle(), true, small ? Justification::centredRight : Justification::centredLeft);
+        if (small) {
+            text(g, "Circuit", {48, 583, 70, 44}, 18, skin.subtle(), true, Justification::centredLeft);
+            text(g, "Source", {359, 583, 70, 44}, 18, skin.subtle(), true, Justification::centredLeft);
+        } else {
+            text(g, "Source", {skin.simple() ? 611 : 778, 640, 78, 36}, 16, skin.subtle(), true);
+        }
     }
     void hardwarePanel(Graphics &g) const {
         using namespace hardware;
         if (g.clipRegionIntersects({0, top, 1032, height})) {
             if (graphOpen) {
-                metal(g, {0, top, 1032, height}, 0xff33322f, 0xff1a1b1a);
-                text(g, "E Q U A L I Z E R", {28, 83, 729, 29}, 15, skin.subtle(), true);
+                metal(g, {0, top, 1032, height}, 0xff303b46, 0xff19232d);
                 graph(g);
             } else {
                 g.setImageResamplingQuality(Graphics::mediumResamplingQuality);
@@ -855,45 +806,35 @@ struct Console final : Component, Timer {
             }
         }
         g.drawImageAt((*rack)->steel, 0, 296);
-        metal(g, {0, 470, 1032, 36}, 0xff1c1c1a, 0xff262523);
-        for (int y : {296, 469, 506, 640}) {
-            line(g, Colour(0xff0c0c0b), 0, float(y), 1032);
-            line(g, Colour(0xff4b4945), 0, y + 1.f, 1032);
+        metal(g, {0, 493, 1032, 42}, 0xff0f1316, 0xff1d2429);
+        for (int y : {296, 493, 534, 687}) {
+            line(g, Colour(0xff080a0c), 0, float(y), 1032);
+            line(g, Colour(0xff535960), 0, y + 1.f, 1032);
         }
         for (int s : {0, 1}) {
             screw(g, s ? 1013.f : 19.f, 319, 6, s ? .86f : -.25f);
-            screw(g, s ? 1013.f : 19.f, 617, 6, s ? -.4f : 1.4f);
+            screw(g, s ? 1013.f : 19.f, 665, 6, s ? -.4f : 1.4f);
         }
     }
-    void digitalPanel(Graphics &g) const {
-        const auto surface = [&](int x, int w, uint32 top, uint32 bottom) {
-            if (skin.simple())
-                top = bottom = 0xffffffff;
-            const Rectangle<float> b(float(x), 76, float(w), 568);
-            hardware::metal(g, b, top, bottom, 7);
-            g.setColour(skin.simple() ? Colour(0xffd4dbe1) : Colour(0xff2e3944));
-            g.drawRoundedRectangle(b.reduced(.5f), 7, 1);
-        };
-        surface(12, 848, 0xff1e2630, 0xff151b23);
-        surface(864, 156, 0xff19212a, 0xff121920);
-        for (int y : {128, 484, 524})
-            line(g, Colour(skin.simple() ? 0xffe6ebef : 0xff303b47), 24, float(y), 824);
-        if (g.clipRegionIntersects({22, 272, 828, 108}))
-            graph(g);
-        if (g.clipRegionIntersects({864, 76, 156, 568}))
-            meters(g);
-    }
     void paint(Graphics &g) override {
-        const auto t = skin.tint;
-        g.fillAll(Colour(skin.simple() ? 0xfff7f9fa : skin.analog() ? 0xff191918 : 0xff0d1218));
-        if (g.clipRegionIntersects({0, 0, 226, 72}))
-            logo(g);
-        if (skin.analog())
+        const bool light = skin.simple();
+        g.fillAll(Colour(light ? 0xfffafaf8 : skin.analog() ? 0xff15191b : 0xff191a1c));
+        if (skin.analog()) {
             hardwarePanel(g);
-        else if (compact())
-            compactMeters(g);
-        else
-            digitalPanel(g);
+        } else {
+            if (!light)
+                hardware::fill(g, {0, 0, 1032, 70}, 0xff101113);
+            const Colour rule(light ? 0xffdadbd8 : 0xff323436);
+            line(g, rule, 24, 70, 984);
+            if (!compact()) {
+                if (g.clipRegionIntersects({20, 120, 992, 193}))
+                    graph(g);
+                line(g, rule, 24, 464, 984);
+                line(g, rule, 24, 504, 984);
+                line(g, rule, 24, 632, 984);
+            }
+            strips(g);
+        }
         for (int i = 0; i < knobCount; ++i) {
             if (!knobs[i].isVisible())
                 continue;
@@ -905,30 +846,39 @@ struct Console final : Component, Timer {
                  compact() ? 21.f : skin.analog() ? 15.5f : i < 6 ? 18.f : 17.f,
                  i < 6 || skin.analog() || skin.simple() ? skin.primary() : Colour(0xffcbd0d1), true);
         }
-        if (!g.clipRegionIntersects({0, 645, 1032, 45}))
-            return;
-        g.setColour(t);
-        if (!notice && hint.isEmpty() && !preset.isMouseOver() && proc.bypass->load() <= .5f)
-            g.setColour(skin.channelColour(side == 0));
-        g.fillEllipse(26, 665, 7, 7);
-        text(g,
-             notice              ? message
-             : hint.isNotEmpty() ? hint
-             : proc.bypass->load() > .5f ? String("Dry monitor is on")
-             : preset.isMouseOver() ? String("Scroll to step through presets, or click the name to browse.")
-                                 : (side ? "On Clean    /    " : "On Dirty    /    ") + alternate,
-             {43, 653, 521, 31}, 16, notice ? t : skin.primary(), true, Justification::centredLeft);
-        if (!compact())
-            text(g, String(graphRate / 1000, std::fmod(graphRate, 1000.f) == 0 ? 0 : 1) + " kHz   /   v1.4",
-                 {566, 653, 146, 31}, 15, skin.subtle(), true, Justification::centredRight);
-        hardware::fill(g, {730, 649, 278, 36}, skin.simple() ? 0xffe5e9ef : 0xff080b0f, 6);
     }
-
+    void paintOverChildren(Graphics &g) override {
+        if (notice && isEnabled()) {
+            const auto r = Rectangle<int>(162, 644, 708, 40);
+            hardware::fill(g, r.toFloat(), 0xff0b0d0f, 4);
+            text(g, message, r.reduced(10, 0), 16, paper, true);
+        }
+    }
 };
 struct Editor final : AudioProcessorEditor {
     Console console;
+    Appearance chooser;
     explicit Editor(Foundry &p) : AudioProcessorEditor(p), console(p) {
         addAndMakeVisible(console);
+        addChildComponent(chooser);
+        console.showAppearance = [this] {
+            console.setEnabled(false);
+            chooser.open(console.skin.look);
+        };
+        console.refreshAppearance = [this](Look look) {
+            if (chooser.isVisible())
+                chooser.mark(look);
+        };
+        chooser.finish = [this](int index) {
+            chooser.setVisible(false);
+            console.setEnabled(true);
+            if (isPositiveAndBelow(index, 3)) {
+                console.setPreference("appearance", Appearance::names[index]);
+                console.sync();
+            }
+            if (isShowing())
+                console.appearance.grabKeyboardFocus();
+        };
         setSize(1032, 690);
         setResizable(true, true);
         setResizeLimits(774, 518, 1548, 1035);
@@ -937,7 +887,9 @@ struct Editor final : AudioProcessorEditor {
     }
     void paint(Graphics &g) override { g.fillAll(ink); }
     void resized() override {
-        console.setTransform(AffineTransform::scale(getWidth() / 1032.f, getHeight() / 690.f));
+        const auto scale = AffineTransform::scale(getWidth() / 1032.f, getHeight() / 690.f);
+        console.setTransform(scale);
+        chooser.setTransform(scale);
     }
 };
 } // namespace

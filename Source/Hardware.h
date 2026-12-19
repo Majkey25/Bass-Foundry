@@ -54,21 +54,27 @@ inline void gauge(Graphics &g, int index) {
     Graphics::ScopedSaveState save(g);
     g.addTransform(AffineTransform::translation(float(centres[index]), centreY));
     constexpr uint32 brown = 0xff3d1c0c, red = 0xffb4290b;
-    halo(g, 1, 4, 111, 0xfb050303);
+    // Cast the lip's shadow onto the faceplate before seating the gauge.
+    for (int d = 7; d > 0; --d)
+        circle(g, 1, 4, 101.f + d, 0x17030609, 0x40010305);
     circle(g, 0, 1, 102, 0xff141412, 0xff6a6860);
     circle(g, 0, 0, 101, 0xff090908, 0xff171818);
-    circle(g, 0, 0, 99, 0xff9f9b8e, 0xff141311);
-    circle(g, 0, 0, 97.7f, 0xff383733, 0xff090908);
+    circle(g, 0, 0, 99, 0xff98938b, 0xff080909);
+    circle(g, 0, 0, 97.7f, 0xff222325, 0xff060709);
     circle(g, 0, 0, 93, 0xff030303, 0xff665948);
     circle(g, 0, 0, 91.8f, 0xff070403, 0xff442a11);
-    ColourGradient lamp(Colour(0xffffe5a1), 0, 6, Colour(0xff7c3509), 0, -89, true);
-    lamp.addColour(.52, Colour(0xffffbd48));
-    lamp.addColour(.83, Colour(0xffeb8916));
-    lamp.addColour(.92, Colour(0xffbe5d0d));
+    // The bulb lights the scale from behind the lower edge of the glass.
+    ColourGradient lamp(Colour(0xffffefb8), -8, 24, Colour(0xff984405), -15, -92, true);
+    lamp.addColour(.36, Colour(0xffffd675));
+    lamp.addColour(.71, Colour(0xffffb537));
+    lamp.addColour(.91, Colour(0xffdc7516));
     disc(g, 0, 0, 89.5f, lamp);
-    halo(g, 0, 34, 54, 0xcbffed98);
-    halo(g, -57, 12, 36, 0x6fff9f18);
-    halo(g, 57, 12, 36, 0x6fff9f18);
+    ColourGradient shade(Colour(0x00000000), 0, 0, Colour(0xc6321305), 0, 90, true);
+    shade.addColour(.86, Colour(0x00752704));
+    shade.addColour(.96, Colour(0x4d762507));
+    disc(g, 0, 0, 89.5f, shade);
+    halo(g, -16, 34, 41, 0xbfffed98);
+    halo(g, 18, 35, 38, 0xaaffec86);
     const auto zero = deflection(1);
     arc(g, 92, -travel, zero, brown, 1.7f);
     arc(g, 93, zero, travel, red, 4.5f);
@@ -99,16 +105,21 @@ inline void gauge(Graphics &g, int index) {
     }
     text(g, "-", {-64, -21, 16, 19}, 23, Colour(brown), true);
     text(g, "+", {48, -21, 16, 19}, 21, Colour(red), true);
-    g.setFont(Font(FontOptions("Georgia", 24, Font::bold)));
+    g.setFont(Font(FontOptions("Segoe UI Semibold", 18, Font::plain)));
     g.setColour(Colour(brown));
     g.drawText("VU", -42, -14, 84, 29, Justification::centred);
-    text(g, index == 0 ? "I N P U T" : "O U T P U T", {-61, 10, 122, 16}, 12.5f, Colour(brown), true);
+    text(g, index == 0 ? "INPUT" : "OUTPUT", {-61, 8, 122, 16}, 13.f, Colour(brown), true);
     // Lamp, brass carriage and adjustment screws behind the glass.
-    fill(g, {-38, 45, 76, 15}, 0xff462613, 3);
-    metal(g, {-33, 41, 66, 15}, 0xfff0a540, 0xff61340f, 3);
+    Path coil;
+    coil.addCentredArc(0, 53, 26, 22, 0, -1.6f, 1.6f, true);
+    stroke(g, coil, Colour(0xff603409), 6);
+    stroke(g, coil, Colour(0xffc1904a), 1.5f);
+    fill(g, {-52, 45, 104, 13}, 0xff372113, 4);
+    metal(g, {-50, 42, 100, 13}, 0xfffde3a1, 0xff563719, 3);
     for (int s : {-1, 1}) {
-        screw(g, s * 25.f, 48, 5, s * .55f);
-        halo(g, s * 13.f, 40, 22, 0xdfff9100);
+        screw(g, s * 41.f, 48, 5, s * .55f);
+        screw(g, s * 29.f, 48, 4, s * 1.8f);
+        halo(g, s * 13.f, 40, 22, 0xabff9100);
         halo(g, s * 13.f, 40, 10, 0xfffff590);
     }
     circle(g, 0, 44, 15, 0xffaf5010, 0xff3a1709);
@@ -121,19 +132,29 @@ inline void gauge(Graphics &g, int index) {
     line(g, Colour(0xffbe9b63), -90, 55, 180, 1.5f);
     line(g, Colour(0xff131412), -90, 57, 180, 2);
     screw(g, 0, 71, 8, .45f + index);
+}
+// The reflection sits above the moving pointer, including near full scale.
+inline void glaze(Graphics &g) {
     Path glassLight;
     glassLight.startNewSubPath(-90, -90);
     glassLight.lineTo(90, -90);
     glassLight.lineTo(90, -43);
     glassLight.quadraticTo(20, -12, -90, -24);
     glassLight.closeSubPath();
-    g.setGradientFill(ColourGradient(Colour(0x70fffcf0), -22, -90, Colour(0x0afffbee), 5, -17, false));
+    g.setGradientFill(ColourGradient(Colour(0x88fffcf0), -22, -90, Colour(0x0afffbee), 5, -17, false));
     g.fillPath(glassLight);
     g.setColour(Colour(0x76fff4ca));
     g.drawEllipse(-87, -87, 174, 174, .9f);
     Path reflection;
     reflection.addCentredArc(0, 0, 85, 85, 0, -1.47f, -.49f, true);
     stroke(g, reflection, Colour(0x48fff6da), 2.4f);
+    Path glint;
+    glint.addCentredArc(0, 0, 83, 83, 0, -.43f, .29f, true);
+    stroke(g, glint, Colour(0x36fffde4), 5.f);
+    stroke(g, glint, Colour(0xabfffde4), 1.5f);
+    glint.clear();
+    glint.addCentredArc(0, 0, 87, 87, 0, .45f, 1.5f, true);
+    stroke(g, glint, Colour(0x84ffdda4), 1.4f);
 }
 inline void hand(Graphics &g, int i, float reading) {
     Graphics::ScopedSaveState save(g);
@@ -153,13 +174,17 @@ inline void hand(Graphics &g, int i, float reading) {
     circle(g, 0, pivot, 7.5f, 0xff6e3a23, 0xff160d07);
     circle(g, 0, pivot, 4, 0xffd69c51, 0xff4d2211);
     circle(g, 0, pivot, 2.3f, 0xff241810, 0xff633210);
+    Path mask;
+    mask.addEllipse(-89.5f, -89.5f, 179, 179);
+    g.reduceClipRegion(mask);
+    glaze(g);
 }
 
 // A glass envelope, getter flash, anode plates, heaters and ceramic socket.
 inline void valve(Graphics &g, float x, int n) {
     Graphics::ScopedSaveState save(g);
     g.addTransform(AffineTransform::translation(x, 118));
-    halo(g, 0, 100, 54, 0x85e44a00);
+    halo(g, 0, 100, 54, 0xb4e44a00);
     for (int i = -2; i <= 2; ++i)
         metal(g, {i * 8.f - 1.3f, 107, 2.6f, 22}, 0xff452619, 0xfff9c265);
     metal(g, {-27, 119, 54, 10}, 0xffe6aa69, 0xff452015, 3);
@@ -181,7 +206,15 @@ inline void valve(Graphics &g, float x, int n) {
     g.setColour(Colour(0x9ba7967e));
     g.strokePath(envelope, PathStrokeType(2.f));
     g.reduceClipRegion(envelope);
-    metal(g, {-25, -8, 50, 128}, 0xff3d3f41, 0xff361b11);
+    metal(g, {-25, -8, 50, 128}, 0xff272921, 0xff160f0c);
+    // Stagger the internal supports behind each pair of plates.
+    for (int j = 0; j < 5; ++j) {
+        const float u = -16.f + j * 7.6f + n;
+        g.setColour(Colour(0xffb67d45));
+        g.drawLine(u, 13, u - 3 + n, 106, .9f);
+        g.setColour(Colour(0xff56331f));
+        g.drawLine(u, 13, u + 2, 102, .65f);
+    }
     for (int i : {-15, -9, 0, 9, 15}) {
         line(g, Colour(0xff100c09), float(i), 22, 3, 92);
         line(g, Colour(0xffd69a58), float(i), 27, 1, 83);
@@ -220,11 +253,19 @@ inline void valve(Graphics &g, float x, int n) {
     g.setGradientFill(glass);
     g.fillPath(envelope);
     metal(g, {-25, -5, 50, 32}, 0xff716d69, 0x770f0b09);
-    g.setColour(Colour(0xff110f0d));
-    g.fillEllipse(-20, 6, 40, 17);
-    g.setColour(Colour(0x97fff7de));
-    g.fillEllipse(-16, 8, 12, 4);
-    g.fillEllipse(12, 10, 5, 3);
+    ColourGradient flash(Colour(0xff0a0909), -22, 9, Colour(0xff0b0b0c), 23, 16, false);
+    flash.addColour(.095, Colour(0xffb3aca2));
+    flash.addColour(.15, Colour(0xff383737));
+    flash.addColour(.39, Colour(0xff090909));
+    flash.addColour(.78, Colour(0xff2e2f30));
+    flash.addColour(.9, Colour(0xff9c9184));
+    g.setGradientFill(flash);
+    g.fillEllipse(-23, 4, 46, 20 + n);
+    g.setColour(Colour(0xc4fff7de));
+    g.fillEllipse(-16, 8, 6, 3);
+    g.fillEllipse(12, 10, 3.2f, 2);
+    g.setColour(Colour(0x65fffaf0));
+    g.drawEllipse(-20, 5, 40, 25, .6f);
     fill(g, {-18.f + n, 17, 1.8f, 58}, 0xaafff7e1, 1);
     fill(g, {17, 18, 1, 87}, 0x86fff9ee, .5f);
     fill(g, {-19.f + n, 81, 1.4f, 20}, 0x9afff7de, .7f);
@@ -250,8 +291,23 @@ inline void window(Graphics &g) {
     metal(g, {44, 104, 215, 153}, 0xcc040509, 0x33211a0e, 6);
     for (int i = 0; i < 3; ++i)
         valve(g, 85.f + 66 * i, i);
-    metal(g, {44, 104, 215, 29}, 0xef050403, 0x00050403, 5);
-    metal(g, {44, 239, 215, 19}, 0x00050403, 0xed050403, 4);
+    metal(g, {44, 104, 215, 32}, 0xef050403, 0x00050403, 5);
+    metal(g, {44, 226, 215, 31}, 0x00050403, 0xfa050403, 4);
+    // A recessed, perforated shield catches vertical light from the glass.
+    {
+        Graphics::ScopedSaveState grille(g);
+        g.reduceClipRegion(45, 104, 213, 152);
+        for (int y = 104; y < 259; y += 6) {
+            line(g, Colour(0x72050506), 45, float(y), 213, 1.2f);
+            line(g, Colour(0x1aead4c3), 45, float(y) + 1.2f, 213, .6f);
+        }
+        for (int x = 45; x < 259; x += 6)
+            line(g, Colour(0x94080a0b), float(x), 104, 1.1f, 152);
+        for (int x : {48, 53, 118, 184, 249, 254}) {
+            metal(g, {float(x), 104, 3, 153}, 0xff14171a, 0xff050606);
+            line(g, Colour(0x55cca988), float(x), 109, .8f, 142);
+        }
+    }
     for (int i = 0; i < 17; ++i) {
         const auto x = 51.f + 12 * i;
         fill(g, {x, 88, 9, 3}, 0xff0c0b09, 1.5f);
@@ -264,7 +320,7 @@ inline Image makeRack() {
     {
         Graphics g(art);
         g.addTransform(transform);
-        metal(g, {0, top, 1032, height}, 0xff424342, 0xff232423);
+        metal(g, {0, top, 1032, height}, 0xff39444f, 0xff19232d);
         line(g, Colour(0xff6a6860), 0, top, 1032);
         line(g, Colour(0xff121211), 0, top + height - 2, 1032, 2);
     }
@@ -287,6 +343,9 @@ inline Image makeRack() {
         g.addTransform(transform);
         for (int i : {0, 1}) {
             gauge(g, i);
+            for (float dx : {-81.f, 81.f})
+                for (float dy : {-81.f, 81.f})
+                    screw(g, centres[i] + dx, centreY + dy, 6.4f, dx * .06f + dy * .014f);
             screw(g, i ? 1013.f : 19.f, 91, 6.7f, i ? 1.12f : -.6f);
             screw(g, i ? 1013.f : 19.f, 276, 6.7f, i ? -.87f : .45f);
         }
@@ -295,16 +354,16 @@ inline Image makeRack() {
     return art;
 }
 inline Image makeSteel() {
-    Image sheet(Image::RGB, 1032, 346, true);
+    Image sheet(Image::RGB, 1032, 394, true);
     Image::BitmapData map(sheet, Image::BitmapData::writeOnly);
     Random rng(17);
     for (int y = 0; y < sheet.getHeight(); ++y) {
-        const auto shade = 51 - y / 22 + rng.nextInt(5);
+        const auto shade = 43 - y / 28 + rng.nextInt(4);
         float streak = 0;
         for (int x = 0; x < sheet.getWidth(); ++x) {
             streak = .91f * streak + rng.nextFloat() * 1.8f - .9f;
             const auto v = uint8(shade + roundToInt(streak) + rng.nextInt(7) - 3);
-            map.setPixelColour(x, y, Colour(v, v, uint8(v - 1)));
+            map.setPixelColour(x, y, Colour(v, uint8(v + 9), uint8(v + 18)));
         }
     }
     return sheet;

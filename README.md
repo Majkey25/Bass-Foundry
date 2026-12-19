@@ -2,7 +2,7 @@
 
 Bass Foundry is a two-channel VST3 effect for electric bass. Keep a round fingerstyle sound on Clean and a driven sound on Dirty, then switch between them with one button or automate the change in your DAW. Both channels keep their own settings.
 
-**[Download the Windows x64 VST3](https://github.com/Majkey25/Bass-Foundry/releases/latest)** · [Listen to the same riff through six presets](https://github.com/Majkey25/Bass-Foundry/releases/download/v1.3.0/Bass-Foundry-1.3.0-demo.mp3)
+**[Download the Windows x64 VST3](https://github.com/Majkey25/Bass-Foundry/releases/latest)** · [Watch the VU meters](https://github.com/Majkey25/Bass-Foundry/releases/download/v1.4.0/Bass-Foundry-1.4-Analog.mp4) · [Listen to the same riff through six presets](https://github.com/Majkey25/Bass-Foundry/releases/download/v1.3.0/Bass-Foundry-1.3.0-demo.mp3)
 
 Extract the Windows archive and copy the entire `Bass Foundry.vst3` folder into `%LOCALAPPDATA%\Programs\Common\VST3`. Scan that location in your DAW. The build is unsigned. Bass Foundry takes audio from a bass or a recorded track. For MIDI, put a bass instrument before it.
 
@@ -10,11 +10,13 @@ Extract the Windows archive and copy the entire `Bass Foundry.vst3` folder into 
 
 ## Choose an appearance in 1.4
 
-Use the three buttons at the bottom right. The DAW session remembers the look and VU reference for each instance. Switching views keeps both channels and all sound settings intact.
+Click **Appearance** at the top right and select a preview. To keep the current layout, click outside the panel or use the close button. Your DAW session remembers the layout and VU reference for each instance. Switching views leaves both channels and their settings intact.
 
 - **Analog** opens by default. Choose **EQ graph** to replace the illuminated meters with the interactive display. **VU meters** brings the needles back. The lower row switches between EQ and the five other control pages.
-- **Modern** keeps the EQ, spectrum, peak meters and three rows of knobs visible together.
+- **Modern** shows the EQ curve and output spectrum above the main knobs. Select EQ, Dynamics, Effects, Advanced, Voicing or Motion to change the lower row.
 - **Simple** starts with six faders, input and output levels, gain reduction, circuit and source. **All controls** opens the full editor in the light theme. **Main only** returns to the faders.
+
+![Simple view on the Clean channel. Six faders control Input, Comp, Drive, Blend, Width and Output.](docs/simple.png)
 
 The two VU needles track average signal level. The input follows the selected source. The output averages the absolute levels of the two channels. For a steady sine wave, the needles reach about 99% of their final position in 300 ms. The default 0 VU reference is a sine peaking at −18 dBFS. Click the reference under the valves to choose −18, −14, −10 or −6 dBFS. A higher reference gives loud signals more room on the scale. The peak indicators still show fast transients in dBFS. The valves and circuit board are decorative.
 
@@ -35,11 +37,11 @@ On **Voicing**, turn **Punch** down for softer attacks or up for more pick defin
 
 On **Motion**, **LFO rate** sets the speed of Phaser and Tremolo together. Turn up **Echo** on Effects, then set **Echo time** from 40 to 750 ms. At 120 BPM, try 375 ms for dotted eighths. **Room** adds stereo reflections, and **Decay** adjusts their length.
 
-![Modern view on the Dirty channel with Flying Whales, Grind and the Dynamics controls selected.](docs/dirty.png)
+![Modern view on the Dirty channel with Flying Whales, Grind and the EQ controls selected.](docs/dirty.png)
 
 ## Presets
 
-Scroll over the preset name or use the arrows to step through the active channel's factory sounds and saved presets. Scrolling stops when you have unsaved edits. Save those changes or use an arrow to replace them. The footer shows the sound waiting on the other channel.
+Scroll over the preset name or use the arrows to step through the active channel's factory sounds and saved presets. Scrolling stops when you have unsaved edits. Save those changes or use an arrow to replace them. Hover over Clean or Dirty to see the saved sound on that channel.
 
 The plug-in includes 17 Clean and 21 Dirty factory presets. **Cosmic Groove** emphasizes low mids for muted fingerstyle. **Gritty Bass** keeps a clean low band below 110 Hz and adds parallel drive above it. **Universal Bass** starts with gentle valve saturation for use with external effects. Try Bubble Funk for a resonant envelope filter, Dub Chamber for a low octave with repeats, or Square Pulse for rhythmic synth bass.
 
@@ -67,13 +69,15 @@ cmake --build build --target BassFoundry_VST3 Bench -j 3
 
 If you already have JUCE, point `JUCE_PATH` at that checkout. To install, copy the entire `build\BassFoundry_artefacts\Release\VST3\Bass Foundry.vst3` folder into `%LOCALAPPDATA%\Programs\Common\VST3` and scan that location in your host.
 
+The appearance picker uses the three PNG files under `docs`. After changing a layout, run Bench with `--tone`, copy `clean.png`, `dirty-modern.png` and `clean-simple.png` to `docs/clean.png`, `docs/dirty.png` and `docs/simple.png` respectively, then rebuild both targets.
+
 ## Test
 
 ```powershell
 & '.\build\Bench_artefacts\Release\Bench.exe' '.\build\BassFoundry_artefacts\Release\VST3\Bass Foundry.vst3' --tone '.\build\checks'
 ```
 
-Bench hosts the VST3, checks state recall and renders a synthetic stereo input. It tests the factory presets, input isolation, channel switching, output guard, sample rates, EQ response and spectral levels. It also simulates scrolling and dragging an EQ point during channel automation. It writes audio, state files and editor snapshots to the output folder. Use a disposable folder because repeated runs replace those files. The preset test creates and removes a uniquely named temporary patch in the user library.
+Bench hosts the VST3, checks state recall and renders a synthetic stereo input. It tests the factory presets, input isolation, channel switching, output guard, sample rates, EQ response and spectral levels. It tests the appearance picker, fader gestures, VU calibration and meter timing. It also simulates scrolling and dragging EQ points during channel automation. It writes audio, state files and editor snapshots to the output folder. Use a disposable folder because repeated runs replace those files. The preset test creates and removes a uniquely named temporary patch in the user library.
 
 ## License
 

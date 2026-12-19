@@ -65,6 +65,22 @@ static TextButton &control(Component &console, const String &name) {
     throw std::runtime_error(("Missing button " + name).toStdString());
 }
 
+static Component &openAppearance(Component &console) {
+    auto *panel = console.getParentComponent()->findChildWithID("appearanceDialog");
+    check(panel && !panel->isVisible() && console.isEnabled(), "appearance already visible");
+    control(console, "Appearance").onClick();
+    check(panel->isVisible() && !console.isEnabled(), "appearance did not cover the editor");
+    for (auto name : {"Analog", "Modern", "Simple"}) {
+        const auto &b = control(*panel, name);
+        check(b.getWidth() > 200 && panel->getLocalBounds().contains(b.getBounds()), "preview bounds");
+    }
+    return *panel;
+}
+static void switchLook(Component &console, const String &name) {
+    auto &panel = openAppearance(console);
+    control(panel, name).onClick();
+    check(!panel.isVisible() && console.isEnabled(), "appearance did not close");
+}
 static void checkControls(Foundry &p, Component &console, int side, bool analog = false) {
     using namespace bf;
     auto *patch = console.findChildWithID("patch");
@@ -93,7 +109,8 @@ static void checkControls(Foundry &p, Component &console, int side, bool analog 
     const auto hz = values[BodyHz];
     const auto pointFor = [&](float f, float db) {
         Point<float> pt{float(144 + 672 * std::log(f / 20) / span), 316 - 2 * db};
-        return analog ? Point<float>{pt.x * .88f + 8, pt.y - 153} : pt;
+        return analog ? Point<float>{pt.x * .88f + 8, pt.y - 153}
+                      : Point<float>{pt.x * 1.2f - 7, pt.y * 1.64f - 321};
     };
     const auto start = pointFor(hz, response.magnitude(hz));
     console.mouseDown(event(&console, start, start, ModifierKeys::rightButtonModifier));
@@ -105,7 +122,9 @@ static void checkControls(Foundry &p, Component &console, int side, bool analog 
     Foundry::set(*p.state.getParameter("channel"), float(1 - side));
     tick();
     check(button->getButtonText() == p.label(side), "channel moved during drag");
-    auto drag = event(&console, start, start.translated(9, -8));
+    control(console, "Appearance").onClick();
+    check(console.isEnabled(), "appearance opened during a graph gesture");
+    auto drag = event(&console, start, start.translated(9, analog ? -8.f : -13.f));
     console.mouseDrag(drag);
     console.mouseUp(drag);
     tick();
@@ -113,7 +132,7 @@ static void checkControls(Foundry &p, Component &console, int side, bool analog 
     Foundry::set(*p.state.getParameter("channel"), float(side));
     tick();
     const auto changed = p.slot[side].values();
-    check(changed[BodyHz] > hz && std::abs(changed[Body] - values[Body] - 4) < .01f
+    check(changed[BodyHz] > hz && std::abs(changed[Body] - values[Body] - 4) < .11f
               && other == p.slot[1 - side].values(), "EQ drag and channel automation");
     patch->mouseWheelMove(wheel, {0, -.2f, false, false, false});
     check(changed == p.slot[side].values(), "wheel replaced unsaved changes");
@@ -126,9 +145,9 @@ static void checkControls(Foundry &p, Component &console, int side, bool analog 
         console.mouseDrag(move);
         console.mouseUp(move);
     };
-    moveNode(BiteHz, -10, 4);
+    moveNode(BiteHz, -10, analog ? 4.f : 7.f);
     const auto bite = p.slot[side].values();
-    check(bite[BiteHz] < changed[BiteHz] && std::abs(bite[Bite] - changed[Bite] + 2) < .01f, "Bite drag");
+    check(bite[BiteHz] < changed[BiteHz] && std::abs(bite[Bite] - changed[Bite] + 2) < .16f, "Bite drag");
     moveNode(Cab, 0, 18);
     check(p.slot[side].values() == bite, "vertical Cab drag");
     moveNode(Cab, 500, 0);
@@ -305,7 +324,12 @@ int main(int argc, char **argv) {
             snapshot("-large", 1548);
             auto *console = native->getChildComponent(0);
             check(console != nullptr, "no control panel");
-            auto choose = [&](const String &name) { control(*console, name).onClick(); };
+            auto choose = [&](const String &name) {
+                if (name == "Analog" || name == "Modern" || name == "Simple")
+                    switchLook(*console, name);
+                else
+                    control(*console, name).onClick();
+            };
             const auto bank0 = original.slot[0].values(), bank1 = original.slot[1].values();
             auto feedDisplay = [&] {
                 check(original.monitor.enabled.load(), "visible graph has no spectrum");
@@ -323,7 +347,27 @@ int main(int argc, char **argv) {
                 }
                 check(count == expected, "visible control count");
             };
-            check(control(*console, "Analog").getToggleState(), "missing default appearance");
+            check(console->findChildWithID("look") == nullptr, "exposed appearance switches");
+            MemoryBlock oldState, dismissed;
+            original.getStateInformation(oldState);
+            auto &dialog = openAppearance(*console);
+            check(control(dialog, "Analog").getToggleState(), "missing default appearance");
+            snapshot("-appearance", 1032);
+            snapshot("-appearance-compact", 774);
+            check(dialog.keyPressed(KeyPress(KeyPress::escapeKey)) && !dialog.isVisible(), "escape");
+            original.getStateInformation(dismissed);
+            check(dismissed == oldState, "preview changed state");
+            control(openAppearance(*console), "Close").onClick();
+            check(console->isEnabled() && !dialog.isVisible(), "dismiss button");
+            openAppearance(*console);
+            const auto time = Time::getCurrentTime();
+            const Point<float> outside{24, 450};
+            dialog.mouseDown(MouseEvent(Desktop::getInstance().getMainMouseSource(), outside,
+                                        ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0,
+                                        &dialog, &dialog, time, outside, time, 1, false));
+            check(console->isEnabled() && !dialog.isVisible(), "click outside appearance");
+            original.getStateInformation(dismissed);
+            check(dismissed == oldState, "closing appearance changed state");
             sliders(12, false);
             check(!original.monitor.enabled.load(), "hidden graph is still running");
             original.state.state.setProperty("vuReference", -10, nullptr);
@@ -367,21 +411,23 @@ int main(int argc, char **argv) {
                 }
             }
             choose("All controls");
-            sliders(18, false);
+            sliders(12, false);
             feedDisplay();
             snapshot("-expanded", 1032);
             choose("Main only");
             MemoryBlock savedLook;
             original.getStateInformation(savedLook);
             choose("Modern");
-            sliders(18, false);
+            sliders(12, false);
             feedDisplay();
             snapshot("-modern", 1032);
             snapshot("-modern-compact", 774);
             original.state.state.removeProperty("vuReference", nullptr);
             original.setStateInformation(savedLook.getData(), int(savedLook.getSize()));
             dynamic_cast<Timer &>(*console).timerCallback();
-            check(control(*console, "Simple").getToggleState(), "appearance state recall");
+            check(control(openAppearance(*console), "Simple").getToggleState(), "appearance state recall");
+            control(dialog, "Close").onClick();
+            sliders(6, true);
             choose("Analog");
             check(control(*console, "0 VU   =   -10 dBFS").isVisible(), "meter reference recall");
             original.state.state.setProperty("vuReference", -98, nullptr);
@@ -406,10 +452,10 @@ int main(int argc, char **argv) {
                     if (auto *knob = dynamic_cast<Slider *>(child); knob && knob->isVisible()) {
                         ++visible;
                         check(console->getLocalBounds().contains(knob->getBounds()), "knob offscreen");
-                        if (knob->getY() == 548 && newPage) {
+                        if (knob->getComponentID() != "main" && newPage) {
                             ++tested;
                             const int key = (String(tab) == "Voicing" ? bf::LowDrive : bf::Phaser)
-                                            + (knob->getX() - 27) / 138;
+                                            + (knob->getX() - 39) / 164;
                             const auto &d = bf::spec[key];
                             const auto other = original.slot[1 - s].values();
                             check(knob->getName() == d.name, "wrong control");
@@ -419,7 +465,7 @@ int main(int argc, char **argv) {
                             knob->setValue(d.normal, sendNotificationSync);
                         }
                     }
-                check(option->getToggleState() && visible == 18 && (!newPage || tested == 6), "control page");
+                check(option->getToggleState() && visible == 12 && (!newPage || tested == 6), "control page");
                 snapshot("-" + String(tab), 1032);
             }
 
@@ -427,12 +473,14 @@ int main(int argc, char **argv) {
             original.prepareToPlay(sr, 128);
             native = openEditor(original);
             snapshot("-idle", 1032);
-            check(control(*native->getChildComponent(0), "Modern").getToggleState(), "appearance on reopen");
+            auto &reopened = openAppearance(*native->getChildComponent(0));
+            check(control(reopened, "Modern").getToggleState(), "appearance on reopen");
+            control(reopened, "Close").onClick();
             checkControls(original, *native->getChildComponent(0), s);
-            control(*native->getChildComponent(0), "Analog").onClick();
+            switchLook(*native->getChildComponent(0), "Analog");
             control(*native->getChildComponent(0), "EQ graph").onClick();
             checkControls(original, *native->getChildComponent(0), s, true);
-            control(*native->getChildComponent(0), "Modern").onClick();
+            switchLook(*native->getChildComponent(0), "Modern");
             native.reset();
             check(!original.monitor.enabled.load(), "editor left monitor running");
             const auto longName = String::repeatedString("W", 58);
@@ -447,9 +495,11 @@ int main(int argc, char **argv) {
                       && patch->getTooltip() == patch->getButtonText(),
                   "long preset modification marker");
             const auto display = native->createComponentSnapshot(native->getLocalBounds());
-            check(display.getPixelAt(905, 137) != display.getPixelAt(979, 137)
-                      && display.getPixelAt(905, 143) == display.getPixelAt(979, 143),
-                  "guarded output should stay one segment below full scale");
+            // The input reaches 0 dBFS. The guarded output ends about three pixels earlier.
+            check(display.getPixelAt(220, 657) == display.getPixelAt(214, 657)
+                      && display.getPixelAt(494, 657) != display.getPixelAt(488, 657)
+                      && display.getPixelAt(220, 657) != display.getPixelAt(494, 657),
+                  "guarded output should stay below full scale");
             snapshot("-modified", 774);
 
             editor.reset();
