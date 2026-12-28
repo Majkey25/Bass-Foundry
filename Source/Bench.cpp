@@ -1,4 +1,4 @@
-#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "Plugin.h"
 #include "Checks.h"
 #include "Spectrum.h"
