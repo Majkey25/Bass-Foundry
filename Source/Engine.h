@@ -37,8 +37,14 @@ struct Line {
     std::vector<float> data;
     int pos = 0;
     void init(float rate, float seconds = .36f) {
-        data.assign(size_t(rate * seconds) + 8, 0);
+        resize(size_t(rate * seconds) + 8);
+    }
+    void resize(size_t samples) {
+        data.assign(samples, 0);
         pos = 0;
+    }
+    float oldest() const noexcept {
+        return data[size_t(pos)];
     }
     float read(float offset) const noexcept {
         // All taps are shorter than the allocated delay. Wrap integer indices only.
@@ -93,8 +99,9 @@ struct Room {
         pole = 1 - std::exp(-2 * pi * 4600 / sr);
         constexpr float times[]{.0297f, .0371f, .0411f, .0533f};
         for (size_t i = 0; i < paths.size(); ++i) {
-            paths[i].delay.init(sr, times[i]);
-            paths[i].samples = std::round(sr * times[i]);
+            // Room taps are fixed at whole samples. The next write replaces the exact delayed sample.
+            paths[i].samples = std::max(1.f, std::round(sr * times[i]));
+            paths[i].delay.resize(size_t(paths[i].samples));
         }
     }
     void setDecay(float seconds) noexcept {
@@ -107,7 +114,7 @@ struct Room {
     std::pair<float, float> run(float x) noexcept {
         float sum = 0;
         for (auto &p : paths) {
-            p.damping += pole * (p.delay.read(p.samples) - p.damping);
+            p.damping += pole * (p.delay.oldest() - p.damping);
             sum += p.damping;
         }
         for (auto &p : paths)

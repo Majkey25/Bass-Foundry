@@ -73,6 +73,16 @@ The appearance picker uses the three PNG files under `docs`. After changing a la
 
 ## Test
 
+For a quick DSP check, run these commands from the repository root in an x64 Visual Studio developer shell. This builds one C++20 file without JUCE. It checks the EQ and cabinet response, voicing and motion controls, octave divider and room delay timing.
+
+```powershell
+New-Item -ItemType Directory -Force build | Out-Null
+cl /nologo /std:c++20 /EHsc /O2 /MD /DNDEBUG /Fo:build\DspCheck.obj /Fe:build\DspCheck.exe Source\DspCheck.cpp
+if ($LASTEXITCODE -eq 0) { .\build\DspCheck.exe }
+```
+
+For the full check, build both targets above and run Bench before submitting a change. It runs the same DSP checks and tests the plug-in in a VST3 host.
+
 ```powershell
 & '.\build\Bench_artefacts\Release\Bench.exe' '.\build\BassFoundry_artefacts\Release\VST3\Bass Foundry.vst3' --tone '.\build\checks'
 ```
